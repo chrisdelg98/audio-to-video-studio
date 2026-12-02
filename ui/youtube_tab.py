@@ -237,11 +237,9 @@ def build_youtube_publisher_panel(
 
     ctk.CTkLabel(cfg, text="Frecuencia", **_lbl_kw).grid(
         row=r, column=0, sticky="w", padx=(0, 10), pady=(0, 6))
-    ctk.CTkOptionMenu(
-        cfg,
-        variable=app._var_yt_schedule_frequency,
-        values=["Diario", "Dia por medio"],
-        **_opt_kw,
+    ctk.CTkLabel(
+        cfg, text="Se configura en Cola → Programar (cada N dias o dias de la semana)",
+        text_color=colors["C_TEXT_DIM"], anchor="w", font=ctk.CTkFont(size=app._fs(10)),
     ).grid(row=r, column=1, sticky="ew", pady=(0, 6))
     r += 1
 

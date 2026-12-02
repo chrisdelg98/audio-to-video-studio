@@ -10230,395 +10230,405 @@ class AudioToVideoApp(ctk.CTk):
         _ctk2.CTkButton(btns, text='Cancelar', fg_color='transparent', hover_color=C_HOVER,
             border_width=2, border_color=C_BORDER, text_color=C_TEXT, command=modal.destroy).pack(side='left')
 
+    def _yt_picker_colors(self) -> dict[str, str]:
+        """Paleta actual para los widgets de ui/date_picker.py."""
+        return {
+            "C_CARD": C_CARD, "C_INPUT": C_INPUT, "C_TEXT": C_TEXT,
+            "C_TEXT_DIM": C_TEXT_DIM, "C_MUTED": C_MUTED, "C_HOVER": C_HOVER,
+            "C_BORDER": C_BORDER, "accent": C_ACCENT_YT, "accent_hover": C_ACCENT_YT_H,
+        }
+
+    def _yt_now_in_channel_tz(self) -> dt.datetime:
+        """'Ahora' naive en la zona horaria del canal (para no programar en el pasado)."""
+        tz_name = self._var_yt_timezone.get() if hasattr(self, "_var_yt_timezone") else ""
+        try:
+            if ZoneInfo is not None and tz_name:
+                return dt.datetime.now(ZoneInfo(tz_name)).replace(tzinfo=None)
+        except Exception:
+            pass
+        return dt.datetime.now()
+
+    @staticmethod
+    def _yt_parse_hhmm(value: str, default: dt.time) -> dt.time:
+        try:
+            h, m = [int(x) for x in str(value).strip().split(":", 1)]
+            return dt.time(h, m)
+        except Exception:
+            return default
+
     def _yt_open_schedule_modal(self) -> None:
-        import calendar as _cal
-        import datetime as _dt
         import tkinter as _tk3
         import customtkinter as _ctk3
+        from core import youtube_scheduler as ys
+        from ui.date_picker import CalendarPicker, TimePicker
+
+        colors = self._yt_picker_colors()
         modal = _ctk3.CTkToplevel(self)
         modal.title('Programar publicacion')
-        modal.geometry('440x360')
-        modal.resizable(False, False)
+        modal.geometry('820x600')
+        modal.minsize(760, 560)
         modal.grab_set()
         modal.focus_force()
-        _center_window_on_screen(modal)
         modal.configure(fg_color=C_BG)
-        inner = _ctk3.CTkFrame(modal, fg_color='transparent')
-        inner.pack(fill='both', expand=True, padx=20, pady=(16, 8))
-        inner.grid_columnconfigure(1, weight=1)
-        _ctk3.CTkLabel(inner, text='Programar publicacion', anchor='w',
-            text_color=C_TEXT, font=_ctk3.CTkFont(size=self._fs(14), weight='bold'),
-        ).grid(row=0, column=0, columnspan=2, sticky='ew', pady=(0,12))
-        _lbl = dict(text_color=C_MUTED, anchor='w', font=_ctk3.CTkFont(size=self._fs(11)))
-        _ent = dict(fg_color=C_INPUT, border_color=C_BORDER, text_color=C_TEXT, height=30)
-        tz_val = self._var_yt_timezone.get() if hasattr(self,'_var_yt_timezone') else 'America/Los_Angeles'
-        _ctk3.CTkLabel(inner, text='Zona horaria', **_lbl).grid(row=1, column=0, sticky='w', padx=(0,10), pady=(0,6))
-        _ctk3.CTkLabel(inner, text=tz_val, text_color=C_TEXT, anchor='w', font=_ctk3.CTkFont(size=self._fs(11))).grid(row=1, column=1, sticky='ew', pady=(0,6))
-        vpd_val = self._var_yt_videos_per_day.get() if hasattr(self,'_var_yt_videos_per_day') else '3'
-        _var_vpd = _tk3.StringVar(value=vpd_val)
-        _ctk3.CTkLabel(inner, text='Videos por dia', **_lbl).grid(row=2, column=0, sticky='w', padx=(0,10), pady=(0,6))
-        _ctk3.CTkOptionMenu(inner, variable=_var_vpd, values=['1','2','3','4','5','6'],
-            fg_color=C_INPUT, button_color=C_ACCENT_YT, button_hover_color=C_ACCENT_YT_H,
-            text_color=C_TEXT, dropdown_fg_color=C_CARD, dropdown_text_color=C_TEXT, dropdown_hover_color=C_HOVER,
-        ).grid(row=2, column=1, sticky='ew', pady=(0,6))
-        freq_val = self._var_yt_schedule_frequency.get() if hasattr(self, '_var_yt_schedule_frequency') else 'Diario'
-        _var_freq = _tk3.StringVar(value=freq_val)
-        _ctk3.CTkLabel(inner, text='Frecuencia', **_lbl).grid(row=3, column=0, sticky='w', padx=(0,10), pady=(0,6))
-        _ctk3.CTkOptionMenu(
-            inner,
-            variable=_var_freq,
-            values=['Diario', 'Dia por medio'],
-            fg_color=C_INPUT,
-            button_color=C_ACCENT_YT,
-            button_hover_color=C_ACCENT_YT_H,
-            text_color=C_TEXT,
-            dropdown_fg_color=C_CARD,
-            dropdown_text_color=C_TEXT,
-            dropdown_hover_color=C_HOVER,
-        ).grid(row=3, column=1, sticky='ew', pady=(0,6))
-        today = _dt.date.today()
-        _var_year = _tk3.StringVar(value=str(today.year))
-        _var_month = _tk3.StringVar(value=f"{today.month:02d}")
-        _var_day = _tk3.StringVar(value=f"{today.day:02d}")
-        _years = [str(y) for y in range(today.year, today.year + 6)]
-        _months = [f"{m:02d}" for m in range(1, 13)]
+        _center_window_on_screen(modal)
 
-        _ctk3.CTkLabel(inner, text='Fecha inicial', **_lbl).grid(row=4, column=0, sticky='w', padx=(0,10), pady=(0,6))
-        _date_row = _ctk3.CTkFrame(inner, fg_color='transparent')
-        _date_row.grid(row=4, column=1, sticky='ew', pady=(0,6))
-        _om_year = _ctk3.CTkOptionMenu(
-            _date_row,
-            variable=_var_year,
-            values=_years,
-            width=92,
-            fg_color=C_INPUT,
-            button_color=C_ACCENT_YT,
-            button_hover_color=C_ACCENT_YT_H,
-            text_color=C_TEXT,
-            dropdown_fg_color=C_CARD,
-            dropdown_text_color=C_TEXT,
-            dropdown_hover_color=C_HOVER,
-            dynamic_resizing=False,
-        )
-        _om_year.pack(side='left')
-        _ctk3.CTkLabel(_date_row, text='-', text_color=C_TEXT_DIM).pack(side='left', padx=4)
-        _om_month = _ctk3.CTkOptionMenu(
-            _date_row,
-            variable=_var_month,
-            values=_months,
-            width=72,
-            fg_color=C_INPUT,
-            button_color=C_ACCENT_YT,
-            button_hover_color=C_ACCENT_YT_H,
-            text_color=C_TEXT,
-            dropdown_fg_color=C_CARD,
-            dropdown_text_color=C_TEXT,
-            dropdown_hover_color=C_HOVER,
-            dynamic_resizing=False,
-        )
-        _om_month.pack(side='left')
-        _ctk3.CTkLabel(_date_row, text='-', text_color=C_TEXT_DIM).pack(side='left', padx=4)
-        _om_day = _ctk3.CTkOptionMenu(
-            _date_row,
-            variable=_var_day,
-            values=[f"{d:02d}" for d in range(1, 32)],
-            width=72,
-            fg_color=C_INPUT,
-            button_color=C_ACCENT_YT,
-            button_hover_color=C_ACCENT_YT_H,
-            text_color=C_TEXT,
-            dropdown_fg_color=C_CARD,
-            dropdown_text_color=C_TEXT,
-            dropdown_hover_color=C_HOVER,
-            dynamic_resizing=False,
-        )
-        _om_day.pack(side='left')
+        tz_val = self._var_yt_timezone.get() if hasattr(self, '_var_yt_timezone') else 'America/Los_Angeles'
+        now_ch = self._yt_now_in_channel_tz()
+        rows = self._yt_video_rows if hasattr(self, '_yt_video_rows') else []
 
-        def _refresh_day_values(_: str | None = None) -> None:
-            try:
-                yy = int(_var_year.get())
-                mm = int(_var_month.get())
-                max_day = _cal.monthrange(yy, mm)[1]
-            except Exception:
-                return
-
-            day_values = [f"{d:02d}" for d in range(1, max_day + 1)]
-            _om_day.configure(values=day_values)
-            try:
-                dd = int(_var_day.get())
-                if dd > max_day:
-                    _var_day.set(f"{max_day:02d}")
-            except Exception:
-                _var_day.set(day_values[0])
-
-        _om_year.configure(command=_refresh_day_values)
-        _om_month.configure(command=_refresh_day_values)
-        _refresh_day_values()
-
-        st = self._var_yt_window_start.get() if hasattr(self,'_var_yt_window_start') else '09:00'
+        # ── Valores iniciales (última configuración usada) ──────────────
+        mode0 = self.settings.get("yt_schedule_mode", ys.MODE_INTERVAL)
+        interval0 = int(self.settings.get("yt_schedule_interval_days", 0) or 0)
+        if interval0 < 1:  # migración desde la frecuencia antigua
+            legacy = self._var_yt_schedule_frequency.get() if hasattr(self, '_var_yt_schedule_frequency') else 'Diario'
+            interval0 = 2 if legacy == 'Dia por medio' else 1
+        weekdays0 = ys.parse_weekdays(self.settings.get("yt_schedule_weekdays", "0,2,4")) or {0, 2, 4}
         try:
-            _default_h, _default_m = [int(x) for x in st.split(':', 1)]
+            vpd0 = int(self._var_yt_videos_per_day.get())
         except Exception:
-            _default_h, _default_m = 9, 0
-        _var_hour = _tk3.StringVar(value=f"{_default_h:02d}")
-        _var_minute = _tk3.StringVar(value=f"{_default_m:02d}")
+            vpd0 = 1
+        t_start0 = self._yt_parse_hhmm(
+            self._var_yt_window_start.get() if hasattr(self, '_var_yt_window_start') else '09:00', dt.time(9, 0))
+        t_end0 = self._yt_parse_hhmm(
+            self._var_yt_window_end.get() if hasattr(self, '_var_yt_window_end') else '21:00', dt.time(21, 0))
 
-        _ctk3.CTkLabel(inner, text='Hora de inicio', **_lbl).grid(row=5, column=0, sticky='w', padx=(0,10), pady=(0,6))
-        _time_row = _ctk3.CTkFrame(inner, fg_color='transparent')
-        _time_row.grid(row=5, column=1, sticky='w', pady=(0,10))
-        _ctk3.CTkOptionMenu(
-            _time_row,
-            variable=_var_hour,
-            values=[f"{h:02d}" for h in range(0, 24)],
-            width=72,
-            fg_color=C_INPUT,
-            button_color=C_ACCENT_YT,
-            button_hover_color=C_ACCENT_YT_H,
-            text_color=C_TEXT,
-            dropdown_fg_color=C_CARD,
-            dropdown_text_color=C_TEXT,
-            dropdown_hover_color=C_HOVER,
-            dynamic_resizing=False,
-        ).pack(side='left')
-        _ctk3.CTkLabel(_time_row, text=':', text_color=C_TEXT, font=_ctk3.CTkFont(size=self._fs(12), weight='bold')).pack(side='left', padx=4)
-        _ctk3.CTkOptionMenu(
-            _time_row,
-            variable=_var_minute,
-            values=[f"{m:02d}" for m in range(0, 60)],
-            width=72,
-            fg_color=C_INPUT,
-            button_color=C_ACCENT_YT,
-            button_hover_color=C_ACCENT_YT_H,
-            text_color=C_TEXT,
-            dropdown_fg_color=C_CARD,
-            dropdown_text_color=C_TEXT,
-            dropdown_hover_color=C_HOVER,
-            dynamic_resizing=False,
-        ).pack(side='left')
-        n_v = len(self._yt_video_rows) if hasattr(self,'_yt_video_rows') else 0
-        _ctk3.CTkLabel(inner, text=f'{n_v} video(s) en cola.', text_color=C_TEXT_DIM,
-            anchor='w', font=_ctk3.CTkFont(size=self._fs(10))).grid(row=6, column=0, columnspan=2, sticky='ew')
-        btns = _ctk3.CTkFrame(modal, fg_color='transparent')
-        btns.pack(fill='x', padx=20, pady=(0,16))
-        def _apply_sch():
+        # ── Layout ──────────────────────────────────────────────────────
+        root = _ctk3.CTkFrame(modal, fg_color='transparent')
+        root.pack(fill='both', expand=True, padx=20, pady=(16, 8))
+        root.grid_columnconfigure(1, weight=1)
+        root.grid_rowconfigure(2, weight=1)
+
+        _ctk3.CTkLabel(root, text='Programar publicacion', anchor='w', text_color=C_TEXT,
+            font=_ctk3.CTkFont(size=self._fs(15), weight='bold'),
+        ).grid(row=0, column=0, columnspan=2, sticky='ew')
+        _ctk3.CTkLabel(root, text=f'Zona horaria del canal: {tz_val}  ·  {len(rows)} video(s) en cola',
+            anchor='w', text_color=C_TEXT_DIM, font=_ctk3.CTkFont(size=self._fs(11)),
+        ).grid(row=1, column=0, columnspan=2, sticky='ew', pady=(0, 12))
+
+        left = _ctk3.CTkFrame(root, fg_color='transparent')
+        left.grid(row=2, column=0, sticky='nsw', padx=(0, 18))
+        right = _ctk3.CTkFrame(root, fg_color='transparent')
+        right.grid(row=2, column=1, sticky='nsew')
+        right.grid_columnconfigure(1, weight=1)
+        right.grid_rowconfigure(7, weight=1)
+
+        _lbl = dict(text_color=C_MUTED, anchor='w', font=_ctk3.CTkFont(size=self._fs(11)))
+        _section = dict(text_color=C_TEXT, anchor='w', font=_ctk3.CTkFont(size=self._fs(12), weight='bold'))
+
+        # Calendario (fecha inicial)
+        _ctk3.CTkLabel(left, text='Fecha inicial', **_section).pack(anchor='w', pady=(0, 6))
+        _refresh_holder: dict[str, Any] = {}
+        calendar_w = CalendarPicker(
+            left, colors, selected=max(dt.date.today(), now_ch.date()),
+            min_date=now_ch.date(),
+            on_select=lambda _d: _refresh_holder["fn"](),
+            font_size=self._fs(12),
+        )
+        calendar_w.pack(anchor='w')
+        _ctk3.CTkLabel(left, text='Los dias de publicacion se marcan en color.',
+            text_color=C_MUTED, anchor='w', font=_ctk3.CTkFont(size=self._fs(10)),
+        ).pack(anchor='w', pady=(6, 0))
+
+        # Repetición
+        r = 0
+        _ctk3.CTkLabel(right, text='Repeticion', **_section).grid(row=r, column=0, columnspan=2, sticky='w', pady=(0, 6))
+        r += 1
+        _mode_labels = {ys.MODE_INTERVAL: 'Cada N dias', ys.MODE_WEEKDAYS: 'Dias de la semana'}
+        _var_mode = _tk3.StringVar(value=_mode_labels.get(mode0, 'Cada N dias'))
+        _ctk3.CTkSegmentedButton(
+            right, values=list(_mode_labels.values()), variable=_var_mode,
+            selected_color=C_ACCENT_YT, selected_hover_color=C_ACCENT_YT_H,
+            unselected_color=C_INPUT, unselected_hover_color=C_HOVER,
+            text_color=C_TEXT, font=_ctk3.CTkFont(size=self._fs(11)),
+            command=lambda _v: _refresh_holder["fn"](),
+        ).grid(row=r, column=0, columnspan=2, sticky='ew', pady=(0, 10))
+        r += 1
+
+        # Fila: cada N días (stepper)
+        interval_row = _ctk3.CTkFrame(right, fg_color='transparent')
+        interval_row.grid(row=r, column=0, columnspan=2, sticky='ew', pady=(0, 10))
+        _var_interval = _tk3.StringVar(value=str(interval0))
+        _ctk3.CTkLabel(interval_row, text='Publicar cada', **_lbl).pack(side='left', padx=(0, 8))
+        _step_kw = dict(width=30, height=30, corner_radius=6, fg_color=C_INPUT, hover_color=C_HOVER,
+                        text_color=C_TEXT, font=_ctk3.CTkFont(size=self._fs(13), weight='bold'))
+
+        def _bump(delta: int) -> None:
             try:
-                if not self._yt_video_rows:
-                    messagebox.showwarning("YouTube Publisher", "No hay videos en cola para programar.")
-                    return
+                v = int(_var_interval.get())
+            except ValueError:
+                v = 1
+            _var_interval.set(str(min(90, max(1, v + delta))))
+            _refresh_holder["fn"]()
 
-                start_date = _dt.date(int(_var_year.get()), int(_var_month.get()), int(_var_day.get()))
-                videos_per_day = max(1, int(_var_vpd.get()))
-                cadence = _var_freq.get().strip()
-                start_h = int(_var_hour.get())
-                start_m = int(_var_minute.get())
-                end_h, end_m = [int(x) for x in self._var_yt_window_end.get().split(":", 1)]
-            except Exception:
-                messagebox.showwarning(
-                    "YouTube Publisher",
-                    "Valores de programacion invalidos. Revisa fecha, hora y ventana horaria.",
-                )
-                return
+        _ctk3.CTkButton(interval_row, text='−', command=lambda: _bump(-1), **_step_kw).pack(side='left')
+        _ent_interval = _ctk3.CTkEntry(interval_row, textvariable=_var_interval, width=48, height=30,
+            justify='center', fg_color=C_INPUT, border_color=C_BORDER, text_color=C_TEXT)
+        _ent_interval.pack(side='left', padx=4)
+        _ent_interval.bind('<KeyRelease>', lambda _e: _refresh_holder["fn"]())
+        _ctk3.CTkButton(interval_row, text='+', command=lambda: _bump(1), **_step_kw).pack(side='left')
+        _ctk3.CTkLabel(interval_row, text='dia(s)', **_lbl).pack(side='left', padx=(8, 12))
+        for preset_n, preset_lbl in ((1, 'Diario'), (2, '2d'), (3, '3d'), (5, '5d'), (7, 'Semanal')):
+            _ctk3.CTkButton(
+                interval_row, text=preset_lbl, width=10, height=24, corner_radius=12,
+                fg_color='transparent', hover_color=C_HOVER, border_width=1, border_color=C_BORDER,
+                text_color=C_TEXT_DIM, font=_ctk3.CTkFont(size=self._fs(10)),
+                command=lambda n=preset_n: (_var_interval.set(str(n)), _refresh_holder["fn"]()),
+            ).pack(side='left', padx=2)
 
-            start_min = start_h * 60 + start_m
-            end_min = end_h * 60 + end_m
-            if end_min <= start_min:
-                messagebox.showwarning(
-                    "YouTube Publisher",
-                    "La hora final debe ser mayor que la hora inicial en la ventana horaria.",
-                )
-                return
+        # Fila: días de la semana (toggles)
+        weekday_row = _ctk3.CTkFrame(right, fg_color='transparent')
+        weekday_row.grid(row=r, column=0, columnspan=2, sticky='ew', pady=(0, 10))
+        _selected_wd: set[int] = set(weekdays0)
+        _wd_buttons: list[Any] = []
 
-            if videos_per_day == 1:
-                slot_minutes = [start_min]
+        def _paint_weekdays() -> None:
+            for i, b in enumerate(_wd_buttons):
+                on = i in _selected_wd
+                b.configure(fg_color=C_ACCENT_YT if on else C_INPUT,
+                            hover_color=C_ACCENT_YT_H if on else C_HOVER,
+                            text_color='#FFFFFF' if on else C_TEXT_DIM)
+
+        def _toggle_wd(i: int) -> None:
+            if i in _selected_wd:
+                _selected_wd.discard(i)
             else:
-                span = end_min - start_min
-                step = span / (videos_per_day - 1)
-                slot_minutes = [int(round(start_min + i * step)) for i in range(videos_per_day)]
+                _selected_wd.add(i)
+            _paint_weekdays()
+            _refresh_holder["fn"]()
 
-            day_stride = 2 if cadence == 'Dia por medio' else 1
+        for i, wd in enumerate(ys.WEEKDAY_SHORT):
+            b = _ctk3.CTkButton(weekday_row, text=wd, width=36, height=32, corner_radius=16,
+                font=_ctk3.CTkFont(size=self._fs(11), weight='bold'),
+                command=lambda i=i: _toggle_wd(i))
+            b.pack(side='left', padx=(0, 6))
+            _wd_buttons.append(b)
+        _paint_weekdays()
+        r += 1
 
-            for idx, row in enumerate(self._yt_video_rows):
-                day_offset = (idx // videos_per_day) * day_stride
-                slot_idx = idx % videos_per_day
-                mins = slot_minutes[slot_idx]
-                hh = mins // 60
-                mm = mins % 60
-                d = start_date + dt.timedelta(days=day_offset)
-                row["schedule"] = f"{d.strftime('%Y-%m-%d')} {hh:02d}:{mm:02d}"
+        # Videos por día y horarios
+        _ctk3.CTkLabel(right, text='Horario', **_section).grid(row=r, column=0, columnspan=2, sticky='w', pady=(4, 6))
+        r += 1
+        _var_vpd = _tk3.StringVar(value=str(min(6, max(1, vpd0))))
+        _ctk3.CTkLabel(right, text='Videos por dia de publicacion', **_lbl).grid(row=r, column=0, sticky='w', padx=(0, 10), pady=(0, 6))
+        _ctk3.CTkSegmentedButton(
+            right, values=['1', '2', '3', '4', '5', '6'], variable=_var_vpd,
+            selected_color=C_ACCENT_YT, selected_hover_color=C_ACCENT_YT_H,
+            unselected_color=C_INPUT, unselected_hover_color=C_HOVER, text_color=C_TEXT,
+            command=lambda _v: _refresh_holder["fn"](),
+        ).grid(row=r, column=1, sticky='w', pady=(0, 6))
+        r += 1
+
+        times_row = _ctk3.CTkFrame(right, fg_color='transparent')
+        times_row.grid(row=r, column=0, columnspan=2, sticky='ew', pady=(0, 10))
+        _lbl_start = _ctk3.CTkLabel(times_row, text='Hora', **_lbl)
+        _lbl_start.pack(side='left', padx=(0, 8))
+        tp_start = TimePicker(times_row, colors, value=t_start0, font_size=self._fs(11),
+                              on_change=lambda _t: _refresh_holder["fn"]())
+        tp_start.pack(side='left')
+        _lbl_end = _ctk3.CTkLabel(times_row, text='hasta', **_lbl)
+        _lbl_end.pack(side='left', padx=(14, 8))
+        tp_end = TimePicker(times_row, colors, value=t_end0, font_size=self._fs(11),
+                            on_change=lambda _t: _refresh_holder["fn"]())
+        tp_end.pack(side='left')
+        r += 1
+
+        # Vista previa
+        _lbl_summary = _ctk3.CTkLabel(right, text='', anchor='w', justify='left', wraplength=440,
+            text_color=C_TEXT, font=_ctk3.CTkFont(size=self._fs(11), weight='bold'))
+        _lbl_summary.grid(row=r, column=0, columnspan=2, sticky='ew', pady=(4, 4))
+        r += 1
+        preview = _ctk3.CTkTextbox(right, fg_color=C_CARD, text_color=C_TEXT, border_width=1,
+            border_color=C_BORDER, corner_radius=8, wrap='none',
+            font=_ctk3.CTkFont(family='Consolas', size=self._fs(11)))
+        preview.grid(row=r, column=0, columnspan=2, sticky='nsew')
+
+        state: dict[str, Any] = {"cfg": None, "slots": [], "error": ""}
+
+        def _read_config() -> ys.ScheduleConfig:
+            mode = ys.MODE_WEEKDAYS if _var_mode.get() == _mode_labels[ys.MODE_WEEKDAYS] else ys.MODE_INTERVAL
+            try:
+                interval = int(_var_interval.get())
+            except ValueError:
+                raise ys.ScheduleError("El intervalo de dias debe ser un numero.")
+            return ys.ScheduleConfig(
+                start_date=calendar_w.get_date(), mode=mode,
+                interval_days=interval, weekdays=set(_selected_wd),
+                videos_per_day=int(_var_vpd.get()),
+                start_time=tp_start.get_time(), end_time=tp_end.get_time(),
+            )
+
+        def _refresh() -> None:
+            is_weekdays = _var_mode.get() == _mode_labels[ys.MODE_WEEKDAYS]
+            if is_weekdays:
+                interval_row.grid_remove()
+                weekday_row.grid()
+            else:
+                weekday_row.grid_remove()
+                interval_row.grid()
+            multi = _var_vpd.get() != '1'
+            _lbl_start.configure(text='Desde' if multi else 'Hora')
+            if multi:
+                _lbl_end.pack(side='left', padx=(14, 8))
+                tp_end.pack(side='left')
+            else:
+                _lbl_end.pack_forget()
+                tp_end.pack_forget()
+
+            preview.configure(state='normal')
+            preview.delete('1.0', 'end')
+            try:
+                cfg = _read_config()
+                slots = ys.compute_schedule(max(len(rows), 1) if rows else 10, cfg, not_before=now_ch)
+                state.update(cfg=cfg, slots=slots, error="")
+            except ys.ScheduleError as exc:
+                state.update(cfg=None, slots=[], error=str(exc))
+                _lbl_summary.configure(text=f'⚠ {exc}', text_color=C_WARN)
+                calendar_w.set_highlight(None)
+                preview.configure(state='disabled')
+                return
+
+            calendar_w.set_highlight(lambda d, _c=cfg: d >= _c.start_date and ys._is_publish_day(_c, d))
+            if slots:
+                last = slots[-1]
+                if rows:
+                    summary = (f'{ys.describe(cfg)}  ·  {len(slots)} video(s)\n'
+                               f'{ys.format_slot(slots[0])}  →  {ys.format_slot(last)}')
+                else:
+                    summary = f'{ys.describe(cfg)}  ·  (sin videos en cola, vista de ejemplo)'
+                _lbl_summary.configure(text=summary, text_color=C_TEXT)
+            for i, when in enumerate(slots, start=1):
+                title = (rows[i - 1].get('title') or Path(rows[i - 1].get('path') or '').name or '') if rows else ''
+                if len(title) > 42:
+                    title = title[:41] + '…'
+                preview.insert('end', f'{i:>3}. {ys.format_slot(when)}   {title}\n')
+            preview.configure(state='disabled')
+
+        _refresh_holder["fn"] = _refresh
+        _refresh()
+
+        # ── Botones ─────────────────────────────────────────────────────
+        btns = _ctk3.CTkFrame(modal, fg_color='transparent')
+        btns.pack(fill='x', padx=20, pady=(4, 16))
+
+        def _apply_sch() -> None:
+            if not rows:
+                messagebox.showwarning("YouTube Publisher", "No hay videos en cola para programar.", parent=modal)
+                return
+            _refresh()
+            cfg, slots = state["cfg"], state["slots"]
+            if cfg is None:
+                messagebox.showwarning("YouTube Publisher", state["error"] or "Programacion invalida.", parent=modal)
+                return
+            if len(slots) < len(rows):
+                messagebox.showwarning("YouTube Publisher",
+                    "No se pudieron calcular fechas para todos los videos.", parent=modal)
+                return
+            for row, when in zip(rows, slots):
+                row["schedule"] = when.strftime('%Y-%m-%d %H:%M')
+
+            # Recordar la configuración para la próxima vez
+            if hasattr(self, '_var_yt_videos_per_day'):
+                self._var_yt_videos_per_day.set(str(cfg.videos_per_day))
+            if hasattr(self, '_var_yt_window_start'):
+                self._var_yt_window_start.set(cfg.start_time.strftime('%H:%M'))
+            if hasattr(self, '_var_yt_window_end') and cfg.videos_per_day > 1:
+                self._var_yt_window_end.set(cfg.end_time.strftime('%H:%M'))
+            self.settings.set("yt_schedule_mode", cfg.mode)
+            self.settings.set("yt_schedule_interval_days", cfg.interval_days)
+            self.settings.set("yt_schedule_weekdays", ys.format_weekdays(cfg.weekdays))
+            try:
+                self.settings.save()
+            except Exception:
+                pass
 
             self._yt_save_drafts_cache()
             self._yt_render_queue_preview()
             self._log(
-                f"[YouTube] Programacion aplicada a {len(self._yt_video_rows)} video(s) "
-                f"desde {start_date.isoformat()} ({tz_val}) - {cadence}."
+                f"[YouTube] Programacion aplicada a {len(rows)} video(s): {ys.describe(cfg)}, "
+                f"del {ys.format_slot(slots[0])} al {ys.format_slot(slots[len(rows) - 1])} ({tz_val})."
             )
             modal.destroy()
-        _ctk3.CTkButton(btns, text='Aplicar', fg_color=C_ACCENT_YT, hover_color=C_ACCENT_YT_H,
-            text_color='#FFFFFF', command=_apply_sch).pack(side='left', padx=(0,8))
+
+        _ctk3.CTkButton(btns, text='Aplicar a la cola', fg_color=C_ACCENT_YT, hover_color=C_ACCENT_YT_H,
+            text_color='#FFFFFF', command=_apply_sch).pack(side='right')
         _ctk3.CTkButton(btns, text='Cancelar', fg_color='transparent', hover_color=C_HOVER,
-            border_width=2, border_color=C_BORDER, text_color=C_TEXT, command=modal.destroy).pack(side='left')
+            border_width=2, border_color=C_BORDER, text_color=C_TEXT, command=modal.destroy,
+        ).pack(side='right', padx=(0, 8))
 
     def _yt_open_row_schedule_picker(self, row: dict[str, str]) -> None:
-        """Open a compact date/time picker to edit a single row schedule safely."""
-        import calendar as _cal
-        import datetime as _dt
-        import tkinter as _tk4
+        """Calendario + hora para editar la fecha de un solo video."""
         import customtkinter as _ctk4
+        from core import youtube_scheduler as ys
+        from ui.date_picker import CalendarPicker, TimePicker
 
+        colors = self._yt_picker_colors()
         modal = _ctk4.CTkToplevel(self)
         modal.title('Seleccionar fecha y hora')
-        modal.geometry('420x260')
+        modal.geometry('360x500')
         modal.resizable(False, False)
         modal.grab_set()
         modal.focus_force()
-        modal.update_idletasks()
-        _center_window_on_screen(modal)
         modal.configure(fg_color=C_BG)
+        _center_window_on_screen(modal)
 
-        now = _dt.datetime.now()
+        now_ch = self._yt_now_in_channel_tz()
+        parsed: dt.datetime | None = None
         current_schedule = (row.get("schedule") or "").strip()
         if current_schedule:
             try:
-                parsed = _dt.datetime.strptime(current_schedule, "%Y-%m-%d %H:%M")
-            except Exception:
-                parsed = now
-        else:
-            parsed = now
+                parsed = dt.datetime.strptime(current_schedule, "%Y-%m-%d %H:%M")
+            except ValueError:
+                parsed = None
+        if parsed is None:
+            parsed = (now_ch + dt.timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
 
         inner = _ctk4.CTkFrame(modal, fg_color='transparent')
         inner.pack(fill='both', expand=True, padx=20, pady=(16, 8))
-        inner.grid_columnconfigure(1, weight=1)
+        title = (row.get('title') or Path(row.get('path') or '').name or '').strip()
+        _ctk4.CTkLabel(inner, text='Fecha y hora de publicacion', anchor='w', text_color=C_TEXT,
+            font=_ctk4.CTkFont(size=self._fs(13), weight='bold')).pack(fill='x')
+        if title:
+            _ctk4.CTkLabel(inner, text=title if len(title) <= 44 else title[:43] + '…', anchor='w',
+                text_color=C_TEXT_DIM, font=_ctk4.CTkFont(size=self._fs(10))).pack(fill='x')
 
-        _lbl = dict(text_color=C_MUTED, anchor='w', font=_ctk4.CTkFont(size=self._fs(11)))
-        _opt = dict(
-            fg_color=C_INPUT,
-            button_color=C_ACCENT_YT,
-            button_hover_color=C_ACCENT_YT_H,
-            text_color=C_TEXT,
-            dropdown_fg_color=C_CARD,
-            dropdown_text_color=C_TEXT,
-            dropdown_hover_color=C_HOVER,
-            dynamic_resizing=False,
-        )
+        cal = CalendarPicker(inner, colors, selected=parsed.date(),
+                             min_date=min(parsed.date(), now_ch.date()), font_size=self._fs(12))
+        cal.pack(anchor='w', pady=(10, 10))
 
-        _ctk4.CTkLabel(
-            inner,
-            text='Fecha y hora de publicacion',
-            text_color=C_TEXT,
-            anchor='w',
-            font=_ctk4.CTkFont(size=self._fs(13), weight='bold'),
-        ).grid(row=0, column=0, columnspan=2, sticky='ew', pady=(0, 12))
-
-        _var_year = _tk4.StringVar(value=str(parsed.year))
-        _var_month = _tk4.StringVar(value=f"{parsed.month:02d}")
-        _var_day = _tk4.StringVar(value=f"{parsed.day:02d}")
-        _var_hour = _tk4.StringVar(value=f"{parsed.hour:02d}")
-        _var_minute = _tk4.StringVar(value=f"{parsed.minute:02d}")
-
-        _years = [str(y) for y in range(now.year, now.year + 6)]
-        if str(parsed.year) not in _years:
-            _years = [str(parsed.year)] + _years
-
-        _ctk4.CTkLabel(inner, text='Fecha', **_lbl).grid(row=1, column=0, sticky='w', padx=(0, 10), pady=(0, 6))
-        _date_row = _ctk4.CTkFrame(inner, fg_color='transparent')
-        _date_row.grid(row=1, column=1, sticky='w', pady=(0, 6))
-
-        _om_year = _ctk4.CTkOptionMenu(_date_row, variable=_var_year, values=_years, width=92, **_opt)
-        _om_year.pack(side='left')
-        _ctk4.CTkLabel(_date_row, text='-', text_color=C_TEXT_DIM).pack(side='left', padx=4)
-        _om_month = _ctk4.CTkOptionMenu(
-            _date_row,
-            variable=_var_month,
-            values=[f"{m:02d}" for m in range(1, 13)],
-            width=72,
-            **_opt,
-        )
-        _om_month.pack(side='left')
-        _ctk4.CTkLabel(_date_row, text='-', text_color=C_TEXT_DIM).pack(side='left', padx=4)
-        _om_day = _ctk4.CTkOptionMenu(
-            _date_row,
-            variable=_var_day,
-            values=[f"{d:02d}" for d in range(1, 32)],
-            width=72,
-            **_opt,
-        )
-        _om_day.pack(side='left')
-
-        def _refresh_day_values(_: str | None = None) -> None:
-            try:
-                yy = int(_var_year.get())
-                mm = int(_var_month.get())
-                max_day = _cal.monthrange(yy, mm)[1]
-            except Exception:
-                return
-
-            day_values = [f"{d:02d}" for d in range(1, max_day + 1)]
-            _om_day.configure(values=day_values)
-            try:
-                dd = int(_var_day.get())
-                if dd > max_day:
-                    _var_day.set(f"{max_day:02d}")
-            except Exception:
-                _var_day.set(day_values[0])
-
-        _om_year.configure(command=_refresh_day_values)
-        _om_month.configure(command=_refresh_day_values)
-        _refresh_day_values()
-
-        _ctk4.CTkLabel(inner, text='Hora', **_lbl).grid(row=2, column=0, sticky='w', padx=(0, 10), pady=(0, 10))
-        _time_row = _ctk4.CTkFrame(inner, fg_color='transparent')
-        _time_row.grid(row=2, column=1, sticky='w', pady=(0, 10))
-        _ctk4.CTkOptionMenu(
-            _time_row,
-            variable=_var_hour,
-            values=[f"{h:02d}" for h in range(0, 24)],
-            width=72,
-            **_opt,
-        ).pack(side='left')
-        _ctk4.CTkLabel(_time_row, text=':', text_color=C_TEXT, font=_ctk4.CTkFont(size=self._fs(12), weight='bold')).pack(side='left', padx=4)
-        _ctk4.CTkOptionMenu(
-            _time_row,
-            variable=_var_minute,
-            values=[f"{m:02d}" for m in range(0, 60)],
-            width=72,
-            **_opt,
-        ).pack(side='left')
+        time_row = _ctk4.CTkFrame(inner, fg_color='transparent')
+        time_row.pack(fill='x')
+        _ctk4.CTkLabel(time_row, text='Hora', text_color=C_MUTED,
+            font=_ctk4.CTkFont(size=self._fs(11))).pack(side='left', padx=(0, 10))
+        tp = TimePicker(time_row, colors, value=parsed.time(), font_size=self._fs(11))
+        tp.pack(side='left')
 
         btns = _ctk4.CTkFrame(modal, fg_color='transparent')
         btns.pack(fill='x', padx=20, pady=(0, 16))
 
         def _apply() -> None:
-            try:
-                d = _dt.date(int(_var_year.get()), int(_var_month.get()), int(_var_day.get()))
-                hh = int(_var_hour.get())
-                mm = int(_var_minute.get())
-                row["schedule"] = f"{d.strftime('%Y-%m-%d')} {hh:02d}:{mm:02d}"
-            except Exception:
-                messagebox.showwarning("YouTube Publisher", "Fecha/hora invalida.")
+            when = dt.datetime.combine(cal.get_date(), tp.get_time())
+            if when <= now_ch:
+                messagebox.showwarning("YouTube Publisher",
+                    f"La fecha {ys.format_slot(when)} ya paso en la zona horaria del canal.", parent=modal)
                 return
-
+            row["schedule"] = when.strftime("%Y-%m-%d %H:%M")
             self._yt_save_drafts_cache()
             self._yt_render_queue_preview()
             modal.destroy()
 
-        _ctk4.CTkButton(
-            btns,
-            text='Aplicar',
-            fg_color=C_ACCENT_YT,
-            hover_color=C_ACCENT_YT_H,
-            text_color='#FFFFFF',
-            command=_apply,
-        ).pack(side='left', padx=(0, 8))
-        _ctk4.CTkButton(
-            btns,
-            text='Cancelar',
-            fg_color='transparent',
-            hover_color=C_HOVER,
-            border_width=2,
-            border_color=C_BORDER,
-            text_color=C_TEXT,
-            command=modal.destroy,
-        ).pack(side='left')
+        def _clear() -> None:
+            row["schedule"] = ""
+            self._yt_save_drafts_cache()
+            self._yt_render_queue_preview()
+            modal.destroy()
+
+        _ctk4.CTkButton(btns, text='Aplicar', width=90, fg_color=C_ACCENT_YT, hover_color=C_ACCENT_YT_H,
+            text_color='#FFFFFF', command=_apply).pack(side='right')
+        _ctk4.CTkButton(btns, text='Cancelar', width=90, fg_color='transparent', hover_color=C_HOVER,
+            border_width=2, border_color=C_BORDER, text_color=C_TEXT, command=modal.destroy,
+        ).pack(side='right', padx=(0, 8))
+        _ctk4.CTkButton(btns, text='Quitar fecha', width=90, fg_color='transparent', hover_color=C_HOVER,
+            text_color=C_TEXT_DIM, command=_clear).pack(side='left')
 
     def _yt_open_row_description_modal(self, row: dict[str, str]) -> None:
         """Open modal to inspect/edit description for a single queue row."""

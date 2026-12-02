@@ -82,7 +82,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "yt_source_folders": [],
     "yt_timezone": "America/Los_Angeles",
     "yt_videos_per_day": 3,
-    "yt_schedule_frequency": "Diario",
+    "yt_schedule_frequency": "Diario",  # legado; reemplazado por yt_schedule_*
+    "yt_schedule_mode": "interval",       # "interval" (cada N dias) | "weekdays"
+    "yt_schedule_interval_days": 0,       # 0 = migrar desde yt_schedule_frequency
+    "yt_schedule_weekdays": "0,2,4",      # 0=lunes ... 6=domingo
     "yt_window_start": "09:00",
     "yt_window_end": "21:00",
     "yt_default_category": "Music",
