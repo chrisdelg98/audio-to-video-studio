@@ -22,6 +22,19 @@ from effects.light_zoom_effect import LightZoomEffect
 from effects.overlay_effect import OverlayEffect
 from effects.text_overlay_effect import TextOverlayEffect
 from effects.vignette_effect import VignetteEffect
+from core.utils import is_animated_background
+
+
+def background_input_args(path: str | Path) -> list[str]:
+    """Argumentos de entrada FFmpeg para el fondo.
+
+    - Imagen fija: ``-loop 1`` (repite el único fotograma).
+    - GIF / video: ``-stream_loop -1`` (repite el clip completo hasta cubrir
+      la duración del audio; el corte final lo hace ``-t``).
+    """
+    if is_animated_background(path):
+        return ["-stream_loop", "-1", "-i", str(path)]
+    return ["-loop", "1", "-i", str(path)]
 
 
 # Resoluciones soportadas (horizontal)
@@ -117,6 +130,9 @@ class FFmpegBuilder:
         Si la viñeta está habilitada, genera una imagen temporal con la viñeta
         integrada y desactiva el efecto en la cadena de filtros.
         """
+        if is_animated_background(image_path):
+            # GIF/video: no se puede hornear con PIL; la viñeta se aplica en FFmpeg.
+            return image_path
         w = width or self.width
         h = height or self.height
         for eff in effects:
@@ -319,8 +335,8 @@ class FFmpegBuilder:
         if use_gpu:
             cmd += ["-hwaccel", "auto"]
 
-        # Input 0: imagen de fondo (loop)
-        cmd += ["-loop", "1", "-i", image_path]
+        # Input 0: fondo — imagen fija o GIF/video, ambos en loop
+        cmd += background_input_args(image_path)
 
         # Input 1: audio
         cmd += ["-i", audio_path]
@@ -561,6 +577,8 @@ class FFmpegBuilder:
 
         # Pre-bake vignette para costo 0 en FFmpeg
         for eff in effects:
+            if is_animated_background(image_path):
+                break  # GIF/video: la viñeta se aplica en FFmpeg
             if isinstance(eff, VignetteEffect) and eff.enabled and eff.intensity > 0:
                 tmp = VignetteEffect.bake_to_image(Path(image_path), w, h, eff.intensity)
                 self._temp_files.append(tmp)
@@ -577,7 +595,7 @@ class FFmpegBuilder:
         if use_gpu:
             cmd += ["-hwaccel", "auto"]
 
-        cmd += ["-loop", "1", "-i", str(image_path)]            # input 0: image (looped)
+        cmd += background_input_args(image_path)                # input 0: fondo (loop)
         cmd += ["-ss", f"{start_s:.3f}", "-i", str(audio_path)]  # input 1: audio seek
         cmd += ["-t", f"{duration_s:.3f}"]
 

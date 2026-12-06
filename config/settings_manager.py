@@ -86,6 +86,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "yt_schedule_mode": "interval",       # "interval" (cada N dias) | "weekdays"
     "yt_schedule_interval_days": 0,       # 0 = migrar desde yt_schedule_frequency
     "yt_schedule_weekdays": "0,2,4",      # 0=lunes ... 6=domingo
+    "yt_schedule_excluded": "",           # dias bloqueados "YYYY-MM-DD,..."
     "yt_window_start": "09:00",
     "yt_window_end": "21:00",
     "yt_default_category": "Music",
@@ -185,6 +186,8 @@ class SettingsManager:
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
         self._settings: dict[str, Any] = dict(DEFAULT_SETTINGS)
         self._presets: dict[str, dict[str, Any]] = {}
+        # True si ya existía settings.json al arrancar (instalación previa, no primer uso)
+        self.loaded_from_disk = SETTINGS_FILE.exists()
         self.load()
         self._load_presets()
 

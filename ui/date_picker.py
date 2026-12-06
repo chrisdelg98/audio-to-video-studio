@@ -35,6 +35,8 @@ class CalendarPicker(ctk.CTkFrame):
         min_date: dt.date | None = None,
         highlight: Callable[[dt.date], bool] | None = None,
         on_select: Callable[[dt.date], None] | None = None,
+        excluded: set[dt.date] | None = None,
+        on_toggle: Callable[[dt.date], None] | None = None,
         font_size: int = 12,
         cell_size: int = 34,
         **kwargs,
@@ -57,6 +59,9 @@ class CalendarPicker(ctk.CTkFrame):
         self._view_month = self._selected.month
         self._highlight = highlight
         self._on_select = on_select
+        self._excluded: set[dt.date] = set(excluded or ())
+        self._on_toggle = on_toggle
+        self._pick_mode = "select"  # "select" | "toggle"
         self._fs = font_size
         self._cell = cell_size
 
@@ -75,6 +80,16 @@ class CalendarPicker(ctk.CTkFrame):
     def set_highlight(self, fn: Callable[[dt.date], bool] | None) -> None:
         """Marca días extra (p. ej. los días que tendrán publicación)."""
         self._highlight = fn
+        self._render()
+
+    def set_excluded(self, days: set[dt.date]) -> None:
+        """Dias bloqueados: se muestran tachados."""
+        self._excluded = set(days)
+        self._render()
+
+    def set_pick_mode(self, mode: str) -> None:
+        """'select' = el clic elige la fecha; 'toggle' = el clic llama a on_toggle(dia)."""
+        self._pick_mode = mode
         self._render()
 
     # ── Build ─────────────────────────────────────────────────────
@@ -109,6 +124,7 @@ class CalendarPicker(ctk.CTkFrame):
 
         self._font_n = ctk.CTkFont(size=self._fs)
         self._font_b = ctk.CTkFont(size=self._fs, weight="bold")
+        self._font_x = ctk.CTkFont(size=self._fs, overstrike=True)
         self._cells: list[ctk.CTkButton] = []
         for r in range(6):
             for col in range(7):
@@ -161,12 +177,19 @@ class CalendarPicker(ctk.CTkFrame):
             disabled = self._min_date is not None and day < self._min_date
             is_sel = day == sel
             is_today = day == self._today
-            marked = bool(self._highlight and not is_sel and not disabled and self._highlight(day))
+            blocked = day in self._excluded and not disabled
+            marked = bool(self._highlight and not is_sel and not disabled and not blocked
+                          and self._highlight(day))
 
-            fg = accent if is_sel else "transparent"
+            if is_sel:
+                fg = accent
+            elif blocked:
+                fg = _c(c, "C_INPUT", "#262626")
+            else:
+                fg = "transparent"
             if is_sel:
                 fg_text = "#FFFFFF"
-            elif disabled or not in_month:
+            elif disabled or not in_month or blocked:
                 fg_text = dim
             elif marked:
                 fg_text = accent
@@ -181,7 +204,8 @@ class CalendarPicker(ctk.CTkFrame):
                 text_color_disabled=dim,
                 border_width=1 if (is_today and not is_sel) else 0,
                 border_color=accent,
-                font=self._font_b if (is_sel or marked or is_today) else self._font_n,
+                font=(self._font_x if blocked else
+                      self._font_b if (is_sel or marked or is_today) else self._font_n),
                 state="disabled" if disabled else "normal",
                 command=(lambda d=day: self._pick(d)),
             )
@@ -197,10 +221,20 @@ class CalendarPicker(ctk.CTkFrame):
         target = self._today
         if self._min_date and target < self._min_date:
             target = self._min_date
+        if self._pick_mode == "toggle":
+            self._view_year, self._view_month = target.year, target.month
+            self._render()
+            return
         self._pick(target)
 
     def _pick(self, day: dt.date) -> None:
         if self._min_date and day < self._min_date:
+            return
+        if self._pick_mode == "toggle":
+            if day.month != self._view_month:
+                self._view_year, self._view_month = day.year, day.month
+            if self._on_toggle:
+                self._on_toggle(day)
             return
         self._selected = day
         self._view_year, self._view_month = day.year, day.month
@@ -223,7 +257,7 @@ class TimePicker(ctk.CTkFrame):
         **kwargs,
     ) -> None:
         super().__init__(master, fg_color="transparent", **kwargs)
-        value = value or dt.time(9, 0)
+        value = value or dt.time(0, 0)
         self._on_change = on_change
         c = colors
         accent = _c(c, "accent", "#FF4D4F")
@@ -254,6 +288,10 @@ class TimePicker(ctk.CTkFrame):
 
     def get_time(self) -> dt.time:
         return dt.time(int(self._var_h.get()), int(self._var_m.get()))
+
+    def set_time(self, value: dt.time) -> None:
+        self._var_h.set(f"{value.hour:02d}")
+        self._var_m.set(f"{value.minute:02d}")
 
     def set_state(self, state: str) -> None:
         self._om_h.configure(state=state)

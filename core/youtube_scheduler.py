@@ -8,8 +8,8 @@ Modos de repetición:
                 5 = cada 5 días, 7 = semanal...).
   - "weekdays": solo los días de la semana indicados (0 = lunes … 6 = domingo).
 
-En cada día de publicación se colocan `videos_per_day` videos, repartidos
-uniformemente entre la hora de inicio y la hora de fin.
+En cada día de publicación se colocan tantos videos como horas haya,
+en las horas exactas indicadas. Los dias bloqueados se saltan.
 """
 
 from __future__ import annotations
@@ -43,9 +43,14 @@ class ScheduleConfig:
     mode: str = MODE_INTERVAL
     interval_days: int = 1
     weekdays: set[int] = field(default_factory=lambda: {0, 1, 2, 3, 4, 5, 6})
-    videos_per_day: int = 1
-    start_time: dt.time = dt.time(9, 0)
-    end_time: dt.time = dt.time(21, 0)
+    # Horas exactas de publicacion en cada dia (una por video).
+    times: list[dt.time] = field(default_factory=lambda: [dt.time(0, 0)])
+    # Dias bloqueados (feriados, viajes...): el programador los salta.
+    excluded: set[dt.date] = field(default_factory=set)
+
+    @property
+    def videos_per_day(self) -> int:
+        return len(self.times)
 
     def validate(self) -> None:
         if self.mode not in (MODE_INTERVAL, MODE_WEEKDAYS):
@@ -57,29 +62,16 @@ class ScheduleConfig:
                 raise ScheduleError("Selecciona al menos un dia de la semana.")
             if any(d < 0 or d > 6 for d in self.weekdays):
                 raise ScheduleError("Dia de la semana invalido.")
-        if self.videos_per_day < 1:
-            raise ScheduleError("Debe haber al menos 1 video por dia.")
-        if self.videos_per_day > 1 and self.end_time <= self.start_time:
-            raise ScheduleError(
-                "Con varios videos por dia, la hora final debe ser mayor que la inicial."
-            )
+        if not self.times:
+            raise ScheduleError("Debe haber al menos 1 hora de publicacion.")
+        if len(set(self.times)) != len(self.times):
+            raise ScheduleError("Las horas de publicacion de un mismo dia deben ser distintas.")
 
 
-def slot_times(videos_per_day: int, start: dt.time, end: dt.time) -> list[dt.time]:
-    """Reparte `videos_per_day` horarios uniformemente entre start y end."""
-    start_min = start.hour * 60 + start.minute
-    if videos_per_day <= 1:
-        return [dt.time(start.hour, start.minute)]
-    end_min = end.hour * 60 + end.minute
-    step = (end_min - start_min) / (videos_per_day - 1)
-    out: list[dt.time] = []
-    for i in range(videos_per_day):
-        m = int(round(start_min + i * step))
-        out.append(dt.time(m // 60, m % 60))
-    return out
-
-
-def _is_publish_day(cfg: ScheduleConfig, day: dt.date) -> bool:
+def is_publish_day(cfg: ScheduleConfig, day: dt.date) -> bool:
+    """True si `day` es dia de publicacion (respeta repeticion y dias bloqueados)."""
+    if day < cfg.start_date or day in cfg.excluded:
+        return False
     if cfg.mode == MODE_WEEKDAYS:
         return day.weekday() in cfg.weekdays
     return (day - cfg.start_date).days % cfg.interval_days == 0
@@ -103,11 +95,11 @@ def compute_schedule(
     if count <= 0:
         return []
 
-    times = slot_times(cfg.videos_per_day, cfg.start_time, cfg.end_time)
+    times = sorted(cfg.times)
     result: list[dt.datetime] = []
     day = cfg.start_date
     for _ in range(_MAX_DAYS_SCAN):
-        if _is_publish_day(cfg, day):
+        if is_publish_day(cfg, day):
             for t in times:
                 when = dt.datetime.combine(day, t)
                 if not_before is not None and when <= not_before:
@@ -123,15 +115,21 @@ def describe(cfg: ScheduleConfig) -> str:
     """Resumen legible de la configuración (para logs y la UI)."""
     vpd = cfg.videos_per_day
     per_day = "1 video" if vpd == 1 else f"{vpd} videos"
+    hours = " y ".join(t.strftime("%H:%M") for t in sorted(cfg.times))
     if cfg.mode == MODE_WEEKDAYS:
         days = ", ".join(WEEKDAY_ABBR[d] for d in sorted(cfg.weekdays))
-        return f"{per_day} cada {days}"
-    n = cfg.interval_days
-    if n == 1:
-        return f"{per_day} por dia"
-    if n == 7:
-        return f"{per_day} por semana"
-    return f"{per_day} cada {n} dias"
+        base = f"{per_day} cada {days}"
+    elif cfg.interval_days == 1:
+        base = f"{per_day} por dia"
+    elif cfg.interval_days == 7:
+        base = f"{per_day} por semana"
+    else:
+        base = f"{per_day} cada {cfg.interval_days} dias"
+    text = f"{base} a las {hours}"
+    if cfg.excluded:
+        n = len(cfg.excluded)
+        text += f" ({n} dia{'s' if n != 1 else ''} bloqueado{'s' if n != 1 else ''})"
+    return text
 
 
 def format_slot(when: dt.datetime) -> str:
@@ -154,3 +152,34 @@ def parse_weekdays(text: str) -> set[int]:
 
 def format_weekdays(days: set[int]) -> str:
     return ",".join(str(d) for d in sorted(days))
+
+
+def parse_dates(text: str) -> set[dt.date]:
+    """'2026-12-24,2026-12-25' -> {date, date}. Ignora valores invalidos."""
+    out: set[dt.date] = set()
+    for part in str(text or "").split(","):
+        try:
+            out.add(dt.date.fromisoformat(part.strip()))
+        except ValueError:
+            pass
+    return out
+
+
+def format_dates(days: set[dt.date]) -> str:
+    return ",".join(d.isoformat() for d in sorted(days))
+
+
+def parse_times(text: str) -> list[dt.time]:
+    """'12:00,18:30' -> [time, time]. Ignora valores invalidos."""
+    out: list[dt.time] = []
+    for part in str(text or "").split(","):
+        try:
+            h, m = [int(x) for x in part.strip().split(":", 1)]
+            out.append(dt.time(h, m))
+        except ValueError:
+            pass
+    return out
+
+
+def format_times(times: list[dt.time]) -> str:
+    return ",".join(t.strftime("%H:%M") for t in times)

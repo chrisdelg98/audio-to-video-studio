@@ -206,8 +206,6 @@ def build_youtube_publisher_panel(
         text_color=colors["C_TEXT"], dropdown_fg_color=colors["C_CARD"],
         dropdown_text_color=colors["C_TEXT"], dropdown_hover_color=colors["C_HOVER"],
     )
-    _ent_kw = dict(fg_color=colors["C_INPUT"], border_color=colors["C_BORDER"],
-                   text_color=colors["C_TEXT"], height=30)
 
     r = 0
     ctk.CTkLabel(cfg, text="Zona horaria", **_lbl_kw).grid(
@@ -218,14 +216,8 @@ def build_youtube_publisher_panel(
     ).grid(row=r, column=1, sticky="ew", pady=(0, 6))
     r += 1
 
-    ctk.CTkLabel(cfg, text="Ventana horaria", **_lbl_kw).grid(
-        row=r, column=0, sticky="w", padx=(0, 10), pady=(0, 6))
-    tw = ctk.CTkFrame(cfg, fg_color="transparent")
-    tw.grid(row=r, column=1, sticky="ew", pady=(0, 6))
-    ctk.CTkEntry(tw, textvariable=app._var_yt_window_start, width=72, **_ent_kw).pack(side="left")
-    ctk.CTkLabel(tw, text=u"\u2013", text_color=colors["C_TEXT_DIM"]).pack(side="left", padx=6)
-    ctk.CTkEntry(tw, textvariable=app._var_yt_window_end, width=72, **_ent_kw).pack(side="left")
-    r += 1
+    # "Ventana horaria" se reemplazo por horas fijas en Cola -> Programar.
+    # Las variables se mantienen para no romper la configuracion guardada.
 
     ctk.CTkLabel(cfg, text="Videos por dia", **_lbl_kw).grid(
         row=r, column=0, sticky="w", padx=(0, 10), pady=(0, 6))

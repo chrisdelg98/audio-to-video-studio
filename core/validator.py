@@ -68,13 +68,27 @@ def _is_win7_profile() -> bool:
     return False
 
 
-def validate_environment() -> ValidationResult:
+def validate_environment(quick: bool = False) -> ValidationResult:
     """
     Valida todo el entorno requerido por la aplicación.
+
+    Args:
+        quick: comprobación rápida para arranques normales: solo verifica que
+            ffmpeg/ffprobe existan en PATH, sin ejecutarlos.
 
     Returns:
         ValidationResult con estado, mensajes y detalle por herramienta.
     """
+    if quick:
+        result = ValidationResult(ok=True)
+        missing = [tool for tool in ("ffmpeg", "ffprobe") if not shutil.which(tool)]
+        if missing:
+            # Algo falta: hacer la verificación completa para dar detalles.
+            return validate_environment(quick=False)
+        result.add("ffmpeg", True, "✔ Entorno verificado (FFmpeg y ffprobe disponibles).")
+        result.details["ffprobe"] = True
+        return result
+
     result = ValidationResult(ok=True)
 
     # --- Python ---

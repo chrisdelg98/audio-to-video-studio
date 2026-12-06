@@ -54,7 +54,7 @@ from core.rename_runner import RenameJobResult, RenameRunner
 from core.shorts_splitter import distribute_fragments, suggest_quantity, validate_request
 from core.slideshow_runner import SlideshowRunner
 from core.naming_manager import NamingManager as _NamingManager
-from core.utils import get_audio_files, get_audio_duration, get_image_files, get_bundle_dir, get_app_dir
+from core.utils import get_audio_files, get_audio_duration, get_image_files, get_background_files, load_background_frame, get_bundle_dir, get_app_dir
 from core.ffmpeg_setup import ensure_ffmpeg
 from core.ollama_setup import (
     collect_status as collect_ollama_status,
@@ -7268,6 +7268,40 @@ class AudioToVideoApp(ctk.CTk):
         )
         btn_refresh.pack(side="left", padx=(8, 0))
 
+        def _setup_ollama() -> None:
+            # La ventana de progreso necesita el foco: liberar el modal mientras dura.
+            try:
+                modal.grab_release()
+            except Exception:
+                pass
+
+            def _after() -> None:
+                if modal.winfo_exists():
+                    try:
+                        modal.grab_set()
+                    except Exception:
+                        pass
+                    _load_models()
+
+            self._pl_run_ollama_setup(on_done=_after)
+
+        btn_setup = ctk.CTkButton(
+            btns,
+            text="Instalar / iniciar Ollama",
+            fg_color="transparent",
+            hover_color=C_HOVER,
+            border_width=1,
+            border_color=C_BORDER,
+            text_color=C_TEXT,
+            command=_setup_ollama,
+        )
+        btn_setup.pack(side="left", padx=(8, 0))
+        _Tooltip(
+            btn_setup,
+            "Instala Ollama si falta, inicia su servicio local y ofrece descargar "
+            "los modelos configurados (calidad y rapido).",
+        )
+
         btn_close = ctk.CTkButton(
             btns,
             text="Cerrar",
@@ -10248,15 +10282,8 @@ class AudioToVideoApp(ctk.CTk):
             pass
         return dt.datetime.now()
 
-    @staticmethod
-    def _yt_parse_hhmm(value: str, default: dt.time) -> dt.time:
-        try:
-            h, m = [int(x) for x in str(value).strip().split(":", 1)]
-            return dt.time(h, m)
-        except Exception:
-            return default
-
     def _yt_open_schedule_modal(self) -> None:
+        import random as _random
         import tkinter as _tk3
         import customtkinter as _ctk3
         from core import youtube_scheduler as ys
@@ -10265,8 +10292,8 @@ class AudioToVideoApp(ctk.CTk):
         colors = self._yt_picker_colors()
         modal = _ctk3.CTkToplevel(self)
         modal.title('Programar publicacion')
-        modal.geometry('820x600')
-        modal.minsize(760, 560)
+        modal.geometry('960x740')
+        modal.minsize(900, 680)
         modal.grab_set()
         modal.focus_force()
         modal.configure(fg_color=C_BG)
@@ -10275,6 +10302,7 @@ class AudioToVideoApp(ctk.CTk):
         tz_val = self._var_yt_timezone.get() if hasattr(self, '_var_yt_timezone') else 'America/Los_Angeles'
         now_ch = self._yt_now_in_channel_tz()
         rows = self._yt_video_rows if hasattr(self, '_yt_video_rows') else []
+        order: list[dict[str, str]] = list(rows)  # orden editable; se aplica al confirmar
 
         # ── Valores iniciales (última configuración usada) ──────────────
         mode0 = self.settings.get("yt_schedule_mode", ys.MODE_INTERVAL)
@@ -10283,14 +10311,13 @@ class AudioToVideoApp(ctk.CTk):
             legacy = self._var_yt_schedule_frequency.get() if hasattr(self, '_var_yt_schedule_frequency') else 'Diario'
             interval0 = 2 if legacy == 'Dia por medio' else 1
         weekdays0 = ys.parse_weekdays(self.settings.get("yt_schedule_weekdays", "0,2,4")) or {0, 2, 4}
+        excluded: set[dt.date] = {
+            d for d in ys.parse_dates(self.settings.get("yt_schedule_excluded", "")) if d >= now_ch.date()
+        }
         try:
-            vpd0 = int(self._var_yt_videos_per_day.get())
+            vpd0 = min(6, max(1, int(self._var_yt_videos_per_day.get())))
         except Exception:
             vpd0 = 1
-        t_start0 = self._yt_parse_hhmm(
-            self._var_yt_window_start.get() if hasattr(self, '_var_yt_window_start') else '09:00', dt.time(9, 0))
-        t_end0 = self._yt_parse_hhmm(
-            self._var_yt_window_end.get() if hasattr(self, '_var_yt_window_end') else '21:00', dt.time(21, 0))
 
         # ── Layout ──────────────────────────────────────────────────────
         root = _ctk3.CTkFrame(modal, fg_color='transparent')
@@ -10309,44 +10336,81 @@ class AudioToVideoApp(ctk.CTk):
         left.grid(row=2, column=0, sticky='nsw', padx=(0, 18))
         right = _ctk3.CTkFrame(root, fg_color='transparent')
         right.grid(row=2, column=1, sticky='nsew')
-        right.grid_columnconfigure(1, weight=1)
-        right.grid_rowconfigure(7, weight=1)
+        right.grid_columnconfigure(0, weight=1)
 
         _lbl = dict(text_color=C_MUTED, anchor='w', font=_ctk3.CTkFont(size=self._fs(11)))
         _section = dict(text_color=C_TEXT, anchor='w', font=_ctk3.CTkFont(size=self._fs(12), weight='bold'))
-
-        # Calendario (fecha inicial)
-        _ctk3.CTkLabel(left, text='Fecha inicial', **_section).pack(anchor='w', pady=(0, 6))
+        _seg_kw = dict(selected_color=C_ACCENT_YT, selected_hover_color=C_ACCENT_YT_H,
+                       unselected_color=C_INPUT, unselected_hover_color=C_HOVER, text_color=C_TEXT)
+        _chip_kw = dict(height=26, corner_radius=13, fg_color='transparent', hover_color=C_HOVER,
+                        border_width=1, border_color=C_BORDER, text_color=C_TEXT_DIM,
+                        font=_ctk3.CTkFont(size=self._fs(10)))
         _refresh_holder: dict[str, Any] = {}
+
+        def _refresh_later(*_a: Any) -> None:
+            _refresh_holder["fn"]()
+
+        # ── Columna izquierda: calendario + días bloqueados ─────────────
+        _ctk3.CTkLabel(left, text='Calendario', **_section).pack(anchor='w', pady=(0, 6))
+        _var_click = _tk3.StringVar(value='Fecha inicial')
+        _lbl_click_hint = _ctk3.CTkLabel(left, text='', text_color=C_MUTED, anchor='w', justify='left',
+            wraplength=270, font=_ctk3.CTkFont(size=self._fs(10)))
+
+        def _toggle_excluded(day: dt.date) -> None:
+            if day in excluded:
+                excluded.discard(day)
+            else:
+                excluded.add(day)
+            calendar_w.set_excluded(excluded)
+            _refresh()
+
         calendar_w = CalendarPicker(
-            left, colors, selected=max(dt.date.today(), now_ch.date()),
-            min_date=now_ch.date(),
-            on_select=lambda _d: _refresh_holder["fn"](),
+            # Por defecto mañana: con hora 00:00, hoy ya habria pasado.
+            left, colors, selected=now_ch.date() + dt.timedelta(days=1), min_date=now_ch.date(),
+            excluded=excluded, on_select=_refresh_later, on_toggle=_toggle_excluded,
             font_size=self._fs(12),
         )
         calendar_w.pack(anchor='w')
-        _ctk3.CTkLabel(left, text='Los dias de publicacion se marcan en color.',
-            text_color=C_MUTED, anchor='w', font=_ctk3.CTkFont(size=self._fs(10)),
-        ).pack(anchor='w', pady=(6, 0))
 
-        # Repetición
+        def _set_click_mode(value: str) -> None:
+            blocking = value == 'Bloquear dias'
+            calendar_w.set_pick_mode('toggle' if blocking else 'select')
+            _lbl_click_hint.configure(
+                text=('Clic en un dia para bloquearlo o desbloquearlo. Los dias bloqueados se saltan.'
+                      if blocking else
+                      'Clic en un dia para elegir la fecha inicial. Los dias de publicacion se marcan en color.'))
+
+        _ctk3.CTkSegmentedButton(left, values=['Fecha inicial', 'Bloquear dias'], variable=_var_click,
+            font=_ctk3.CTkFont(size=self._fs(11)), command=_set_click_mode, **_seg_kw,
+        ).pack(fill='x', pady=(8, 4))
+        _lbl_click_hint.pack(anchor='w', fill='x')
+        excl_row = _ctk3.CTkFrame(left, fg_color='transparent')
+        excl_row.pack(fill='x', pady=(6, 0))
+        _lbl_excl = _ctk3.CTkLabel(excl_row, text='', **_lbl)
+        _lbl_excl.pack(side='left')
+
+        def _clear_excluded() -> None:
+            excluded.clear()
+            calendar_w.set_excluded(excluded)
+            _refresh()
+
+        _btn_clear_excl = _ctk3.CTkButton(excl_row, text='Desbloquear todos', width=10,
+                                          command=_clear_excluded, **_chip_kw)
+        _set_click_mode('Fecha inicial')
+
+        # ── Columna derecha: repetición ─────────────────────────────────
         r = 0
-        _ctk3.CTkLabel(right, text='Repeticion', **_section).grid(row=r, column=0, columnspan=2, sticky='w', pady=(0, 6))
+        _ctk3.CTkLabel(right, text='Repeticion', **_section).grid(row=r, column=0, sticky='w', pady=(0, 6))
         r += 1
         _mode_labels = {ys.MODE_INTERVAL: 'Cada N dias', ys.MODE_WEEKDAYS: 'Dias de la semana'}
         _var_mode = _tk3.StringVar(value=_mode_labels.get(mode0, 'Cada N dias'))
-        _ctk3.CTkSegmentedButton(
-            right, values=list(_mode_labels.values()), variable=_var_mode,
-            selected_color=C_ACCENT_YT, selected_hover_color=C_ACCENT_YT_H,
-            unselected_color=C_INPUT, unselected_hover_color=C_HOVER,
-            text_color=C_TEXT, font=_ctk3.CTkFont(size=self._fs(11)),
-            command=lambda _v: _refresh_holder["fn"](),
-        ).grid(row=r, column=0, columnspan=2, sticky='ew', pady=(0, 10))
+        _ctk3.CTkSegmentedButton(right, values=list(_mode_labels.values()), variable=_var_mode,
+            font=_ctk3.CTkFont(size=self._fs(11)), command=_refresh_later, **_seg_kw,
+        ).grid(row=r, column=0, sticky='ew', pady=(0, 8))
         r += 1
 
-        # Fila: cada N días (stepper)
         interval_row = _ctk3.CTkFrame(right, fg_color='transparent')
-        interval_row.grid(row=r, column=0, columnspan=2, sticky='ew', pady=(0, 10))
+        interval_row.grid(row=r, column=0, sticky='ew', pady=(0, 8))
         _var_interval = _tk3.StringVar(value=str(interval0))
         _ctk3.CTkLabel(interval_row, text='Publicar cada', **_lbl).pack(side='left', padx=(0, 8))
         _step_kw = dict(width=30, height=30, corner_radius=6, fg_color=C_INPUT, hover_color=C_HOVER,
@@ -10358,26 +10422,22 @@ class AudioToVideoApp(ctk.CTk):
             except ValueError:
                 v = 1
             _var_interval.set(str(min(90, max(1, v + delta))))
-            _refresh_holder["fn"]()
+            _refresh()
 
         _ctk3.CTkButton(interval_row, text='−', command=lambda: _bump(-1), **_step_kw).pack(side='left')
         _ent_interval = _ctk3.CTkEntry(interval_row, textvariable=_var_interval, width=48, height=30,
             justify='center', fg_color=C_INPUT, border_color=C_BORDER, text_color=C_TEXT)
         _ent_interval.pack(side='left', padx=4)
-        _ent_interval.bind('<KeyRelease>', lambda _e: _refresh_holder["fn"]())
+        _ent_interval.bind('<KeyRelease>', _refresh_later)
         _ctk3.CTkButton(interval_row, text='+', command=lambda: _bump(1), **_step_kw).pack(side='left')
         _ctk3.CTkLabel(interval_row, text='dia(s)', **_lbl).pack(side='left', padx=(8, 12))
         for preset_n, preset_lbl in ((1, 'Diario'), (2, '2d'), (3, '3d'), (5, '5d'), (7, 'Semanal')):
-            _ctk3.CTkButton(
-                interval_row, text=preset_lbl, width=10, height=24, corner_radius=12,
-                fg_color='transparent', hover_color=C_HOVER, border_width=1, border_color=C_BORDER,
-                text_color=C_TEXT_DIM, font=_ctk3.CTkFont(size=self._fs(10)),
-                command=lambda n=preset_n: (_var_interval.set(str(n)), _refresh_holder["fn"]()),
+            _ctk3.CTkButton(interval_row, text=preset_lbl, width=10,
+                command=lambda n=preset_n: (_var_interval.set(str(n)), _refresh()), **_chip_kw,
             ).pack(side='left', padx=2)
 
-        # Fila: días de la semana (toggles)
         weekday_row = _ctk3.CTkFrame(right, fg_color='transparent')
-        weekday_row.grid(row=r, column=0, columnspan=2, sticky='ew', pady=(0, 10))
+        weekday_row.grid(row=r, column=0, sticky='ew', pady=(0, 8))
         _selected_wd: set[int] = set(weekdays0)
         _wd_buttons: list[Any] = []
 
@@ -10389,58 +10449,118 @@ class AudioToVideoApp(ctk.CTk):
                             text_color='#FFFFFF' if on else C_TEXT_DIM)
 
         def _toggle_wd(i: int) -> None:
-            if i in _selected_wd:
-                _selected_wd.discard(i)
-            else:
-                _selected_wd.add(i)
+            _selected_wd.symmetric_difference_update({i})
             _paint_weekdays()
-            _refresh_holder["fn"]()
+            _refresh()
 
         for i, wd in enumerate(ys.WEEKDAY_SHORT):
             b = _ctk3.CTkButton(weekday_row, text=wd, width=36, height=32, corner_radius=16,
-                font=_ctk3.CTkFont(size=self._fs(11), weight='bold'),
-                command=lambda i=i: _toggle_wd(i))
+                font=_ctk3.CTkFont(size=self._fs(11), weight='bold'), command=lambda i=i: _toggle_wd(i))
             b.pack(side='left', padx=(0, 6))
             _wd_buttons.append(b)
         _paint_weekdays()
         r += 1
 
-        # Videos por día y horarios
-        _ctk3.CTkLabel(right, text='Horario', **_section).grid(row=r, column=0, columnspan=2, sticky='w', pady=(4, 6))
+        # ── Horario: horas fijas ────────────────────────────────────────
+        hdr_h = _ctk3.CTkFrame(right, fg_color='transparent')
+        hdr_h.grid(row=r, column=0, sticky='ew', pady=(4, 6))
+        _ctk3.CTkLabel(hdr_h, text='Horas de publicacion', **_section).pack(side='left')
+        _var_vpd = _tk3.StringVar(value=str(vpd0))
+        _ctk3.CTkSegmentedButton(hdr_h, values=['1', '2', '3', '4', '5', '6'], variable=_var_vpd,
+            command=lambda _v: _sync_time_slots(), **_seg_kw).pack(side='right')
+        _ctk3.CTkLabel(hdr_h, text='Videos por dia', **_lbl).pack(side='right', padx=(0, 8))
         r += 1
-        _var_vpd = _tk3.StringVar(value=str(min(6, max(1, vpd0))))
-        _ctk3.CTkLabel(right, text='Videos por dia de publicacion', **_lbl).grid(row=r, column=0, sticky='w', padx=(0, 10), pady=(0, 6))
-        _ctk3.CTkSegmentedButton(
-            right, values=['1', '2', '3', '4', '5', '6'], variable=_var_vpd,
-            selected_color=C_ACCENT_YT, selected_hover_color=C_ACCENT_YT_H,
-            unselected_color=C_INPUT, unselected_hover_color=C_HOVER, text_color=C_TEXT,
-            command=lambda _v: _refresh_holder["fn"](),
-        ).grid(row=r, column=1, sticky='w', pady=(0, 6))
+        times_frame = _ctk3.CTkFrame(right, fg_color='transparent')
+        times_frame.grid(row=r, column=0, sticky='ew', pady=(0, 8))
+        r += 1
+        time_slots: list[tuple[Any, Any]] = []  # (frame, TimePicker)
+
+        def _sync_time_slots() -> None:
+            want = int(_var_vpd.get())
+            while len(time_slots) < want:
+                idx = len(time_slots)
+                cell = _ctk3.CTkFrame(times_frame, fg_color='transparent')
+                cell.grid(row=idx // 3, column=idx % 3, sticky='w', padx=(0, 18), pady=(0, 6))
+                _ctk3.CTkLabel(cell, text=f'Video {idx + 1}', width=52, **_lbl).pack(side='left', padx=(0, 6))
+                tp = TimePicker(cell, colors, value=dt.time(0, 0), font_size=self._fs(11),
+                                on_change=_refresh_later)
+                tp.pack(side='left')
+                time_slots.append((cell, tp))
+            while len(time_slots) > want:
+                cell, _tp = time_slots.pop()
+                cell.destroy()
+            _refresh()
+
+        # ── Orden de la cola ────────────────────────────────────────────
+        hdr_o = _ctk3.CTkFrame(right, fg_color='transparent')
+        hdr_o.grid(row=r, column=0, sticky='ew', pady=(4, 6))
+        _ctk3.CTkLabel(hdr_o, text='Orden y vista previa', **_section).pack(side='left')
+
+        def _title_of(row: dict[str, str]) -> str:
+            return (row.get('title') or Path(row.get('path') or '').name or '').strip()
+
+        def _reorder(kind: str) -> None:
+            if kind == 'title':
+                order.sort(key=lambda rw: _title_of(rw).lower())
+            elif kind == 'file':
+                order.sort(key=lambda rw: Path(rw.get('path') or '').name.lower())
+            elif kind == 'shuffle':
+                _random.shuffle(order)
+            elif kind == 'reverse':
+                order.reverse()
+            elif kind == 'reset':
+                order[:] = list(rows)
+            _refresh()
+
+        for kind, label in (('reset', 'Original'), ('reverse', 'Invertir'), ('shuffle', 'Aleatorio'),
+                            ('file', 'Archivo A-Z'), ('title', 'Titulo A-Z')):
+            _ctk3.CTkButton(hdr_o, text=label, width=10, command=lambda k=kind: _reorder(k),
+                            **_chip_kw).pack(side='right', padx=2)
         r += 1
 
-        times_row = _ctk3.CTkFrame(right, fg_color='transparent')
-        times_row.grid(row=r, column=0, columnspan=2, sticky='ew', pady=(0, 10))
-        _lbl_start = _ctk3.CTkLabel(times_row, text='Hora', **_lbl)
-        _lbl_start.pack(side='left', padx=(0, 8))
-        tp_start = TimePicker(times_row, colors, value=t_start0, font_size=self._fs(11),
-                              on_change=lambda _t: _refresh_holder["fn"]())
-        tp_start.pack(side='left')
-        _lbl_end = _ctk3.CTkLabel(times_row, text='hasta', **_lbl)
-        _lbl_end.pack(side='left', padx=(14, 8))
-        tp_end = TimePicker(times_row, colors, value=t_end0, font_size=self._fs(11),
-                            on_change=lambda _t: _refresh_holder["fn"]())
-        tp_end.pack(side='left')
-        r += 1
-
-        # Vista previa
-        _lbl_summary = _ctk3.CTkLabel(right, text='', anchor='w', justify='left', wraplength=440,
+        _lbl_summary = _ctk3.CTkLabel(right, text='', anchor='w', justify='left', wraplength=560,
             text_color=C_TEXT, font=_ctk3.CTkFont(size=self._fs(11), weight='bold'))
-        _lbl_summary.grid(row=r, column=0, columnspan=2, sticky='ew', pady=(4, 4))
+        _lbl_summary.grid(row=r, column=0, sticky='ew', pady=(0, 4))
         r += 1
-        preview = _ctk3.CTkTextbox(right, fg_color=C_CARD, text_color=C_TEXT, border_width=1,
-            border_color=C_BORDER, corner_radius=8, wrap='none',
-            font=_ctk3.CTkFont(family='Consolas', size=self._fs(11)))
-        preview.grid(row=r, column=0, columnspan=2, sticky='nsew')
+        right.grid_rowconfigure(r, weight=1)
+        list_frame = _ctk3.CTkScrollableFrame(right, fg_color=C_CARD, corner_radius=8,
+                                              border_width=1, border_color=C_BORDER)
+        list_frame.grid(row=r, column=0, sticky='nsew')
+        list_frame.grid_columnconfigure(2, weight=1)
+
+        # Filas de la lista: se crean una vez y solo se actualiza su texto.
+        _mono = _ctk3.CTkFont(family='Consolas', size=self._fs(11))
+        _arrow_kw = dict(width=26, height=22, corner_radius=4, fg_color='transparent',
+                         hover_color=C_HOVER, text_color=C_TEXT_DIM,
+                         font=_ctk3.CTkFont(size=self._fs(10)))
+        list_cells: list[tuple[Any, Any, Any]] = []
+
+        def _move(pos: int, delta: int) -> None:
+            j = pos + delta
+            if 0 <= j < len(order):
+                order[pos], order[j] = order[j], order[pos]
+                _refresh()
+
+        for pos in range(len(rows)):
+            lbl_n = _ctk3.CTkLabel(list_frame, text=f'{pos + 1:>3}.', font=_mono, text_color=C_MUTED, anchor='e')
+            lbl_d = _ctk3.CTkLabel(list_frame, text='', font=_mono, text_color=C_TEXT, anchor='w')
+            lbl_t = _ctk3.CTkLabel(list_frame, text='', text_color=C_TEXT_DIM, anchor='w',
+                                   font=_ctk3.CTkFont(size=self._fs(11)))
+            lbl_n.grid(row=pos, column=0, sticky='e', padx=(6, 6))
+            lbl_d.grid(row=pos, column=1, sticky='w', padx=(0, 12))
+            lbl_t.grid(row=pos, column=2, sticky='ew')
+            b_up = _ctk3.CTkButton(list_frame, text='▲', command=lambda p=pos: _move(p, -1), **_arrow_kw)
+            b_dn = _ctk3.CTkButton(list_frame, text='▼', command=lambda p=pos: _move(p, 1), **_arrow_kw)
+            b_up.grid(row=pos, column=3, padx=(4, 0))
+            b_dn.grid(row=pos, column=4, padx=(0, 4))
+            if pos == 0:
+                b_up.configure(state='disabled')
+            if pos == len(rows) - 1:
+                b_dn.configure(state='disabled')
+            list_cells.append((lbl_d, lbl_t, None))
+        if not rows:
+            _ctk3.CTkLabel(list_frame, text='No hay videos en la cola.', text_color=C_MUTED).grid(
+                row=0, column=0, columnspan=5, pady=20)
 
         state: dict[str, Any] = {"cfg": None, "slots": [], "error": ""}
 
@@ -10453,58 +10573,53 @@ class AudioToVideoApp(ctk.CTk):
             return ys.ScheduleConfig(
                 start_date=calendar_w.get_date(), mode=mode,
                 interval_days=interval, weekdays=set(_selected_wd),
-                videos_per_day=int(_var_vpd.get()),
-                start_time=tp_start.get_time(), end_time=tp_end.get_time(),
+                times=[tp.get_time() for _c, tp in time_slots],
+                excluded=set(excluded),
             )
 
         def _refresh() -> None:
-            is_weekdays = _var_mode.get() == _mode_labels[ys.MODE_WEEKDAYS]
-            if is_weekdays:
+            if _var_mode.get() == _mode_labels[ys.MODE_WEEKDAYS]:
                 interval_row.grid_remove()
                 weekday_row.grid()
             else:
                 weekday_row.grid_remove()
                 interval_row.grid()
-            multi = _var_vpd.get() != '1'
-            _lbl_start.configure(text='Desde' if multi else 'Hora')
-            if multi:
-                _lbl_end.pack(side='left', padx=(14, 8))
-                tp_end.pack(side='left')
-            else:
-                _lbl_end.pack_forget()
-                tp_end.pack_forget()
 
-            preview.configure(state='normal')
-            preview.delete('1.0', 'end')
+            n_ex = len(excluded)
+            _lbl_excl.configure(text=(f'{n_ex} dia(s) bloqueado(s)' if n_ex else 'Sin dias bloqueados'))
+            if n_ex:
+                _btn_clear_excl.pack(side='right')
+            else:
+                _btn_clear_excl.pack_forget()
+
             try:
                 cfg = _read_config()
-                slots = ys.compute_schedule(max(len(rows), 1) if rows else 10, cfg, not_before=now_ch)
+                slots = ys.compute_schedule(len(order), cfg, not_before=now_ch)
                 state.update(cfg=cfg, slots=slots, error="")
             except ys.ScheduleError as exc:
                 state.update(cfg=None, slots=[], error=str(exc))
                 _lbl_summary.configure(text=f'⚠ {exc}', text_color=C_WARN)
                 calendar_w.set_highlight(None)
-                preview.configure(state='disabled')
+                for (lbl_d, lbl_t, _x), row in zip(list_cells, order):
+                    lbl_d.configure(text='—')
+                    lbl_t.configure(text=_title_of(row))
                 return
 
-            calendar_w.set_highlight(lambda d, _c=cfg: d >= _c.start_date and ys._is_publish_day(_c, d))
+            calendar_w.set_highlight(lambda d, _c=cfg: ys.is_publish_day(_c, d))
             if slots:
-                last = slots[-1]
-                if rows:
-                    summary = (f'{ys.describe(cfg)}  ·  {len(slots)} video(s)\n'
-                               f'{ys.format_slot(slots[0])}  →  {ys.format_slot(last)}')
-                else:
-                    summary = f'{ys.describe(cfg)}  ·  (sin videos en cola, vista de ejemplo)'
-                _lbl_summary.configure(text=summary, text_color=C_TEXT)
-            for i, when in enumerate(slots, start=1):
-                title = (rows[i - 1].get('title') or Path(rows[i - 1].get('path') or '').name or '') if rows else ''
-                if len(title) > 42:
-                    title = title[:41] + '…'
-                preview.insert('end', f'{i:>3}. {ys.format_slot(when)}   {title}\n')
-            preview.configure(state='disabled')
+                _lbl_summary.configure(
+                    text=(f'{ys.describe(cfg)}\n'
+                          f'{ys.format_slot(slots[0])}  →  {ys.format_slot(slots[-1])}'),
+                    text_color=C_TEXT)
+            else:
+                _lbl_summary.configure(text=ys.describe(cfg), text_color=C_TEXT)
+            for i, ((lbl_d, lbl_t, _x), row) in enumerate(zip(list_cells, order)):
+                lbl_d.configure(text=ys.format_slot(slots[i]) if i < len(slots) else '—')
+                title = _title_of(row)
+                lbl_t.configure(text=title if len(title) <= 48 else title[:47] + '…')
 
         _refresh_holder["fn"] = _refresh
-        _refresh()
+        _sync_time_slots()  # crea los selectores de hora y hace el primer refresh
 
         # ── Botones ─────────────────────────────────────────────────────
         btns = _ctk3.CTkFrame(modal, fg_color='transparent')
@@ -10519,23 +10634,21 @@ class AudioToVideoApp(ctk.CTk):
             if cfg is None:
                 messagebox.showwarning("YouTube Publisher", state["error"] or "Programacion invalida.", parent=modal)
                 return
-            if len(slots) < len(rows):
+            if len(slots) < len(order):
                 messagebox.showwarning("YouTube Publisher",
                     "No se pudieron calcular fechas para todos los videos.", parent=modal)
                 return
+            rows[:] = order  # aplica el nuevo orden a la cola
             for row, when in zip(rows, slots):
                 row["schedule"] = when.strftime('%Y-%m-%d %H:%M')
 
             # Recordar la configuración para la próxima vez
             if hasattr(self, '_var_yt_videos_per_day'):
                 self._var_yt_videos_per_day.set(str(cfg.videos_per_day))
-            if hasattr(self, '_var_yt_window_start'):
-                self._var_yt_window_start.set(cfg.start_time.strftime('%H:%M'))
-            if hasattr(self, '_var_yt_window_end') and cfg.videos_per_day > 1:
-                self._var_yt_window_end.set(cfg.end_time.strftime('%H:%M'))
             self.settings.set("yt_schedule_mode", cfg.mode)
             self.settings.set("yt_schedule_interval_days", cfg.interval_days)
             self.settings.set("yt_schedule_weekdays", ys.format_weekdays(cfg.weekdays))
+            self.settings.set("yt_schedule_excluded", ys.format_dates(cfg.excluded))
             try:
                 self.settings.save()
             except Exception:
@@ -10580,7 +10693,8 @@ class AudioToVideoApp(ctk.CTk):
             except ValueError:
                 parsed = None
         if parsed is None:
-            parsed = (now_ch + dt.timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
+            # Por defecto: mañana a las 00:00
+            parsed = dt.datetime.combine(now_ch.date() + dt.timedelta(days=1), dt.time(0, 0))
 
         inner = _ctk4.CTkFrame(modal, fg_color='transparent')
         inner.pack(fill='both', expand=True, padx=20, pady=(16, 8))
@@ -11197,7 +11311,7 @@ class AudioToVideoApp(ctk.CTk):
         footer = ctk.CTkFrame(self, fg_color=C_PANEL, corner_radius=0, height=56)
         footer.grid(row=3, column=0, sticky="ew")
         footer.grid_propagate(False)
-        footer.grid_columnconfigure(2, weight=1)
+        footer.grid_columnconfigure(3, weight=1)
         self._footer_frame = footer
 
         _pad = 10
@@ -11213,26 +11327,35 @@ class AudioToVideoApp(ctk.CTk):
             command=self._on_test_ffmpeg, **_sec_kw)
         self._btn_test.grid(row=0, column=0, padx=(32, 4), pady=_pad)
         _apply_sec_hover(self._btn_test)
+        _Tooltip(self._btn_test, "Solo verifica que FFmpeg funciona: genera 3 s de negro con un tono. No usa tu audio ni tu fondo.")
+
+        # PREVIEW 10S — render corto real (Audio → Video) con el primer audio y el fondo elegido
+        self._btn_preview = ctk.CTkButton(
+            footer, text="PREVIEW 10S",
+            command=self._on_preview, **_sec_kw)
+        self._btn_preview.grid(row=0, column=1, padx=4, pady=_pad)
+        _apply_sec_hover(self._btn_preview)
+        _Tooltip(self._btn_preview, "Genera 10 s del primer audio con tu fondo (imagen, GIF o video) y efectos, y lo abre.")
 
         _btn_save = ctk.CTkButton(
             footer, text="GUARDAR CONFIG",
             command=self._save_settings, **_sec_kw,
         )
-        _btn_save.grid(row=0, column=1, padx=4, pady=_pad)
+        _btn_save.grid(row=0, column=2, padx=4, pady=_pad)
         _apply_sec_hover(_btn_save)
 
         # ABRIR CARPETA — abre la carpeta de salida del modo activo
         self._btn_open_folder = ctk.CTkButton(
             footer, text=f"CARPETA DE SALIDA",
             command=self._on_open_output_folder, **_sec_kw)
-        self._btn_open_folder.grid(row=0, column=2, padx=4, pady=_pad, sticky="w")
+        self._btn_open_folder.grid(row=0, column=3, padx=4, pady=_pad, sticky="w")
         _apply_sec_hover(self._btn_open_folder)
 
         # CANCELAR — junto al botón principal
         self._btn_cancel = ctk.CTkButton(
             footer, text="CANCELAR", state="disabled",
             command=self._on_cancel, **_sec_kw)
-        self._btn_cancel.grid(row=0, column=3, padx=(4, 4), pady=_pad)
+        self._btn_cancel.grid(row=0, column=4, padx=(4, 4), pady=_pad)
         _apply_sec_hover(self._btn_cancel)
 
         # Primary CTA — right side
@@ -11242,7 +11365,7 @@ class AudioToVideoApp(ctk.CTk):
             text_color="#ffffff", corner_radius=6,
             font=ctk.CTkFont(size=self._fs(13), weight="bold"),
             height=38, width=220, command=self._on_generate)
-        self._btn_generate.grid(row=0, column=4, padx=(4, 32), pady=_pad, sticky="e")
+        self._btn_generate.grid(row=0, column=5, padx=(4, 32), pady=_pad, sticky="e")
 
     # ------------------------------------------------------------------
     # HELPERS DE CONSTRUCCIÓN DE WIDGETS
@@ -11962,7 +12085,7 @@ class AudioToVideoApp(ctk.CTk):
             if hasattr(self, "_var_multi_image") and self._var_multi_image.get():
                 imgs_folder = self._var_images_folder.get() if hasattr(self, "_var_images_folder") else ""
                 if imgs_folder and Path(imgs_folder).is_dir():
-                    imgs = get_image_files(imgs_folder)
+                    imgs = get_background_files(imgs_folder)
                     if imgs:
                         self._load_preview(str(imgs[0]))
             elif hasattr(self, "_var_image"):
@@ -12835,8 +12958,8 @@ class AudioToVideoApp(ctk.CTk):
 
     def _browse_image(self) -> None:
         path = filedialog.askopenfilename(
-            title="Seleccionar imagen de fondo",
-            filetypes=[("Imágenes", "*.jpg *.jpeg *.png *.bmp *.webp"), ("Todos", "*.*")],
+            title="Seleccionar fondo (imagen, GIF o video)",
+            filetypes=[("Imágenes, GIF y videos", "*.jpg *.jpeg *.png *.bmp *.webp *.gif *.mp4 *.mov *.webm *.mkv *.m4v"), ("Solo imágenes", "*.jpg *.jpeg *.png *.bmp *.webp"), ("Todos", "*.*")],
         )
         if path:
             self._var_image.set(path)
@@ -12923,7 +13046,7 @@ class AudioToVideoApp(ctk.CTk):
         folder = self._var_images_folder.get()
         if not folder or not Path(folder).is_dir():
             return
-        imgs = get_image_files(folder)
+        imgs = get_background_files(folder)
         if imgs:
             self._load_preview(str(imgs[0]))
 
@@ -12941,7 +13064,7 @@ class AudioToVideoApp(ctk.CTk):
             self._thumb_strip.grid_remove()
             self._preview_frame.configure(height=270)
             return
-        imgs = get_image_files(folder)
+        imgs = get_background_files(folder)
         if not imgs:
             self._thumb_strip.grid_remove()
             self._preview_frame.configure(height=270)
@@ -12949,7 +13072,7 @@ class AudioToVideoApp(ctk.CTk):
         TW, TH = 56, 32  # 16:9 thumbnail size
         for i, img_path in enumerate(imgs):
             try:
-                thumb = Image.open(str(img_path))
+                thumb = load_background_frame(img_path)
                 thumb = self._crop_img_to_16_9(thumb, TW, TH)
                 ctk_thumb = ctk.CTkImage(light_image=thumb, dark_image=thumb, size=(TW, TH))
                 self._thumb_strip_imgs.append(ctk_thumb)
@@ -12978,7 +13101,7 @@ class AudioToVideoApp(ctk.CTk):
             messagebox.showwarning("Asignación", "Selecciona primero una carpeta de imágenes válida.")
             return
         audio_files = get_audio_files(audio_folder)
-        image_files = get_image_files(images_folder)
+        image_files = get_background_files(images_folder)
         if not audio_files:
             messagebox.showwarning("Asignación", "No se encontraron audios en la carpeta seleccionada.")
             return
@@ -13032,7 +13155,7 @@ class AudioToVideoApp(ctk.CTk):
             imgs_folder = self._var_images_folder.get()
             if imgs_folder and Path(imgs_folder).is_dir():
                 try:
-                    n_imgs = len(get_image_files(imgs_folder))
+                    n_imgs = len(get_background_files(imgs_folder))
                     self._lbl_audio_count.configure(
                         text=f"Audios: —  |  Imágenes: {n_imgs}",
                         text_color=C_MUTED,
@@ -13321,7 +13444,7 @@ class AudioToVideoApp(ctk.CTk):
                 imgs_folder = self._var_images_folder.get()
                 if imgs_folder and Path(imgs_folder).is_dir():
                     try:
-                        n_imgs = len(get_image_files(imgs_folder))
+                        n_imgs = len(get_background_files(imgs_folder))
                         text += f"\n\u25a3 Im\xe1genes detectadas: {n_imgs} archivo(s)"
                     except Exception:
                         pass
@@ -13384,7 +13507,7 @@ class AudioToVideoApp(ctk.CTk):
             return
         try:
             from PIL import Image as _Image
-            img_raw = _Image.open(path)
+            img_raw = load_background_frame(path)
         except Exception:
             return
 
@@ -13475,7 +13598,7 @@ class AudioToVideoApp(ctk.CTk):
         if not path:
             return
         try:
-            img = Image.open(path)
+            img = load_background_frame(path)
             is_shorts = getattr(self, "_current_mode", "") == "Shorts"
             if is_shorts:
                 img = self._crop_img_to_9_16(img, target_w=203, target_h=360)
@@ -13693,7 +13816,7 @@ class AudioToVideoApp(ctk.CTk):
         image_assignment = None
         if self._var_multi_image.get():
             audio_files = get_audio_files(self._var_audio_folder.get())
-            img_files = get_image_files(self._var_images_folder.get())
+            img_files = get_background_files(self._var_images_folder.get())
             assignment = getattr(self, "_image_assignment", {})
             if not assignment:
                 assignment = {
@@ -13732,12 +13855,16 @@ class AudioToVideoApp(ctk.CTk):
         self._btn_cancel.configure(state="disabled")
 
     def _on_preview(self) -> None:
+        mode = getattr(self, "_current_mode", "Audio → Video")
+        if mode != "Audio → Video":
+            messagebox.showinfo("Preview", "El preview de 10 s está disponible en el modo Audio → Video.")
+            return
         # Resolve image path: single or first from folder
         preview_image = self._var_image.get()
         if self._var_multi_image.get():
             imgs_folder = self._var_images_folder.get()
             if imgs_folder and Path(imgs_folder).is_dir():
-                imgs = get_image_files(imgs_folder)
+                imgs = get_background_files(imgs_folder)
                 preview_image = str(imgs[0]) if imgs else ""
 
         if not preview_image or not self._var_audio_folder.get():
@@ -13781,6 +13908,10 @@ class AudioToVideoApp(ctk.CTk):
                     builder.cleanup()
                 if r.returncode == 0:
                     self._queue_log(f"? Preview guardado: {output}")
+                    try:
+                        os.startfile(str(output))  # abrir con el reproductor predeterminado
+                    except Exception:
+                        pass
                 else:
                     self._queue_log(f"? Preview falló:\n{r.stderr[-300:]}")
             except Exception as exc:
@@ -13916,9 +14047,29 @@ class AudioToVideoApp(ctk.CTk):
     # VALIDACIONES
     # ------------------------------------------------------------------
 
+    def _startup_flag(self, key: str) -> bool:
+        """Flags de primer arranque. Si no existen y la app ya tenía configuración
+        guardada (instalación previa), se consideran ya completados."""
+        value = self.settings.get(key)
+        if value is None:
+            return bool(getattr(self.settings, "loaded_from_disk", False))
+        return bool(value)
+
+    def _set_startup_flag(self, key: str) -> None:
+        self.settings.set(key, True)
+        try:
+            self.settings.save()
+        except Exception:
+            pass
+
     def _run_validation(self) -> None:
         if self._validation_in_progress:
             return
+
+        # Primer uso: verificación completa con ventana de progreso.
+        # Arranques normales: verificación rápida en segundo plano, sin ventana.
+        full_check = not self._startup_flag("startup_setup_done")
+        check_ollama = not self._startup_flag("startup_ollama_checked")
 
         self._validation_in_progress = True
         self._startup_cancel_requested.clear()
@@ -13926,8 +14077,13 @@ class AudioToVideoApp(ctk.CTk):
         self._lbl_status.configure(text="Verificando entorno...", text_color=C_WARN)
         if hasattr(self, "_lbl_status_dot"):
             self._lbl_status_dot.configure(text_color=C_WARN)
-        self._open_startup_dependency_dialog()
-        threading.Thread(target=self._run_validation_worker, daemon=True).start()
+        if full_check or check_ollama:
+            self._open_startup_dependency_dialog()
+        threading.Thread(
+            target=self._run_validation_worker,
+            args=(full_check, check_ollama),
+            daemon=True,
+        ).start()
 
     def _open_startup_dependency_dialog(self) -> None:
         if self._startup_dependency_dialog and self._startup_dependency_dialog.winfo_exists():
@@ -14176,12 +14332,18 @@ class AudioToVideoApp(ctk.CTk):
             else:
                 self.after(0, self._log, f"Prompt Lab IA: error descargando modelos. {detail}")
 
-    def _run_validation_worker(self) -> None:
+    def _run_validation_worker(self, full_check: bool = True, check_ollama: bool = True) -> None:
+        from core.ffmpeg_setup import _find_ffmpeg
+
+        if not full_check and not check_ollama and _find_ffmpeg() is None:
+            # Arranque rápido, pero FFmpeg desapareció: mostrar la ventana para instalarlo.
+            self.after(0, self._open_startup_dependency_dialog)
         self.after(
             0,
             self._set_startup_dependency_status,
             "Verificando dependencias...",
-            "Comprobando FFmpeg, Ollama y herramientas del sistema.",
+            "Comprobando FFmpeg, Ollama y herramientas del sistema." if check_ollama
+            else "Comprobando FFmpeg.",
             None,
         )
 
@@ -14189,17 +14351,55 @@ class AudioToVideoApp(ctk.CTk):
         if ffmpeg_dir is None:
             self.after(0, self._log, "? No se pudo localizar ni instalar FFmpeg.")
 
-        try:
-            self._ensure_ollama_dependencies()
-        except Exception as exc:
-            self.after(0, self._log, f"Prompt Lab IA: error en preparacion de Ollama: {exc}")
+        if check_ollama:
+            # Ollama se consulta una sola vez; después se gestiona desde Prompt Lab.
+            try:
+                self._ensure_ollama_dependencies()
+            except Exception as exc:
+                self.after(0, self._log, f"Prompt Lab IA: error en preparacion de Ollama: {exc}")
+            self.after(0, self._set_startup_flag, "startup_ollama_checked")
+            self.after(
+                0, self._log,
+                "Prompt Lab IA: Ollama y sus modelos se gestionan desde Prompt Lab -> "
+                "'Gestionar modelos y Ollama'. No se volvera a preguntar al iniciar.",
+            )
 
-        result = validate_environment()
-        self.after(0, self._apply_validation_result, result)
+        result = validate_environment(quick=not full_check)
+        self.after(0, self._apply_validation_result, result, full_check)
 
-    def _apply_validation_result(self, result: ValidationResult) -> None:
+    def _pl_run_ollama_setup(self, on_done: Any = None) -> None:
+        """Instala/inicia Ollama y descarga modelos faltantes (desde Prompt Lab)."""
+        if self._validation_in_progress:
+            messagebox.showinfo("Prompt Lab", "Hay una verificacion en curso. Intenta de nuevo en unos segundos.")
+            return
+        self._validation_in_progress = True
+        self._startup_cancel_requested.clear()
+        self._startup_last_status_message = ""
+        self._open_startup_dependency_dialog()
+        self._set_startup_dependency_status("Preparando Prompt Lab IA...", "Comprobando Ollama...", None)
+
+        def _worker() -> None:
+            try:
+                self._ensure_ollama_dependencies()
+            except Exception as exc:
+                self.after(0, self._log, f"Prompt Lab IA: error en preparacion de Ollama: {exc}")
+
+            def _finish() -> None:
+                self._validation_in_progress = False
+                self._close_startup_dependency_dialog()
+                if on_done:
+                    on_done()
+
+            self.after(0, _finish)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _apply_validation_result(self, result: ValidationResult, full_check: bool = True) -> None:
         for msg in result.messages:
             self._log(msg)
+
+        if result.ok and full_check:
+            self._set_startup_flag("startup_setup_done")
 
         if result.ok:
             self._set_startup_dependency_status(
@@ -14247,7 +14447,7 @@ class AudioToVideoApp(ctk.CTk):
             if not images_folder or not Path(images_folder).is_dir():
                 errors.append("• Carpeta de imágenes no válida.")
             else:
-                imgs = get_image_files(images_folder)
+                imgs = get_background_files(images_folder)
                 if not imgs:
                     errors.append("• La carpeta de imágenes no contiene imágenes válidas.")
 
@@ -14505,7 +14705,7 @@ class AudioToVideoApp(ctk.CTk):
         if s.get("multi_image", False):
             imgs_folder = s.get("images_folder", "")
             if imgs_folder and Path(imgs_folder).is_dir():
-                imgs = get_image_files(imgs_folder)
+                imgs = get_background_files(imgs_folder)
                 if imgs:
                     self._load_preview(str(imgs[0]))
         else:

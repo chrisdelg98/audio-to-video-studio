@@ -102,6 +102,50 @@ def is_valid_image(path: str | Path) -> bool:
     return Path(path).suffix.lower() in SUPPORTED_IMAGE
 
 
+# Fondos animados (Audio → Video): se repiten en loop durante todo el audio.
+SUPPORTED_ANIMATED = {".gif", ".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi"}
+SUPPORTED_BACKGROUND = SUPPORTED_IMAGE | SUPPORTED_ANIMATED
+
+
+def is_animated_background(path: str | Path) -> bool:
+    """True si el fondo es un GIF o un video (se repite en loop en lugar de imagen fija)."""
+    return Path(path).suffix.lower() in SUPPORTED_ANIMATED
+
+
+def get_background_files(folder: str | Path) -> list[Path]:
+    """Imágenes, GIFs y videos válidos como fondo dentro de una carpeta (orden alfabético)."""
+    folder = Path(folder)
+    return [
+        f for f in sorted(folder.iterdir())
+        if f.is_file() and f.suffix.lower() in SUPPORTED_BACKGROUND
+    ]
+
+
+def load_background_frame(path: str | Path):
+    """Devuelve un PIL.Image RGB con el primer fotograma del fondo (imagen, GIF o video).
+
+    Se usa para miniaturas y vista previa. Para videos extrae el primer
+    fotograma con FFmpeg; lanza una excepción si no se puede leer.
+    """
+    import io
+    from PIL import Image
+
+    p = Path(path)
+    if p.suffix.lower() in SUPPORTED_ANIMATED and p.suffix.lower() != ".gif":
+        cmd = [
+            "ffmpeg", "-v", "error", "-i", str(p),
+            "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-",
+        ]
+        result = subprocess.run(cmd, capture_output=True, timeout=30, startupinfo=_STARTUPINFO)
+        if result.returncode != 0 or not result.stdout:
+            raise RuntimeError(f"No se pudo leer el primer fotograma de '{p.name}'.")
+        img = Image.open(io.BytesIO(result.stdout))
+    else:
+        img = Image.open(str(p))
+    img.load()
+    return img.convert("RGB")
+
+
 def is_valid_audio(path: str | Path) -> bool:
     """Verifica si el archivo es un audio con extensión soportada."""
     return Path(path).suffix.lower() in SUPPORTED_AUDIO
